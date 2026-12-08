@@ -3,6 +3,15 @@
 ต้นแบบหน้าเว็บสำหรับให้ กฟส. บันทึกวันที่ของแต่ละขั้นตอนในงานขยายเขตของโครงการ Thailand FastPass
 และให้ส่วนกลางดูภาพรวมระยะเวลาของทุก กฟส.
 
+## เว็บเดโม (GitHub Pages)
+
+ลิงก์ทดลองใช้ด้วย**ข้อมูลสมมติ**: https://sunjekung1129-stack.github.io/th-fastpass-tracking/
+เข้าสู่ระบบด้วยบัญชีทดลอง admin หรือ office01–office06 รหัสผ่าน `fastpass` (ข้อมูลเก็บในเบราว์เซอร์ของผู้เปิดเท่านั้น ไม่เชื่อม Google Sheet)
+
+- เว็บเดโมเผยแพร่จาก branch `gh-pages` อัปเดตหลังแก้ระบบ: `git push origin main` แล้ว `git push origin main:gh-pages`
+- ค่าเชื่อมต่อ Google Sheets จริงอยู่ใน `js/connection.local.js` ซึ่งไม่ถูกส่งขึ้น GitHub
+
+
 ## วิธีเปิด
 
 ดับเบิลคลิก `index.html` เพื่อเปิดใน Chrome หรือ Edge ได้เลย ไม่ต้องติดตั้งอะไร
