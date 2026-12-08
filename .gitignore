@@ -1,0 +1,15 @@
+# ค่าเชื่อมต่อ Google Sheets จริง (มีรหัสลับ) ห้ามขึ้น GitHub
+js/connection.local.js
+
+# ไฟล์ของเครื่องมือ AI / skills
+.agents/
+.claude/
+skills-lock.json
+
+# ไฟล์ข้อมูลที่อาจหลุดมา (ข้อมูลลูกค้าจริง)
+*.xlsx
+*.xls
+*.csv
+
+Thumbs.db
+.DS_Store

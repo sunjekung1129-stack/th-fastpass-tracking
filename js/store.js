@@ -1,0 +1,161 @@
+// เก็บข้อมูลใน localStorage ของเบราว์เซอร์ (สำหรับต้นแบบเท่านั้น)
+// เมื่อทำระบบจริง ให้เปลี่ยนเฉพาะไฟล์นี้ไปเรียก API/ฐานข้อมูลแทน
+// หมายเหตุ: ระบบ login ในต้นแบบนี้ตรวจรหัสผ่านในเบราว์เซอร์ — ใช้สาธิตเท่านั้น ระบบจริงต้องตรวจที่เซิร์ฟเวอร์
+window.FP = window.FP || {};
+
+FP.store = (function () {
+  const KEY = FP.STORAGE_KEY;
+  const SESSION_KEY = FP.STORAGE_KEY + '.session';
+  let db = null;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  // แฮชรหัสผ่านแบบง่าย (cyrb53 ×2) — ไม่ใช่การเข้ารหัสที่ปลอดภัย ใช้กับต้นแบบเท่านั้น
+  function hashPw(pw, salt) {
+    const s = salt + ':' + pw;
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+  }
+  function makeUser(username, name, role, password) {
+    const salt = Math.random().toString(36).slice(2, 10);
+    return { username, name, role, salt, hash: hashPw(password, salt) };
+  }
+  function defaultUsers(settings) {
+    const users = [makeUser('admin', 'ผู้ดูแลส่วนกลาง', FP.CENTRAL_ROLE, FP.DEMO_PASSWORD)];
+    settings.offices.forEach((o, i) =>
+      users.push(makeUser('office' + String(i + 1).padStart(2, '0'), 'เจ้าหน้าที่ ' + o.name, o.name, FP.DEMO_PASSWORD)));
+    return users;
+  }
+  function freshDb() {
+    const settings = clone(FP.DEFAULT_SETTINGS);
+    // ถ้าเชื่อม Google Sheets ไว้ในไฟล์ connection.js ให้เริ่มโดยไม่มีข้อมูลตัวอย่าง (ข้อมูลจริงจะดึงมาจากชีต)
+    const connected = !!(FP.CONNECTION && FP.CONNECTION.gsheetUrl);
+    return { settings, projects: connected ? [] : FP.sampleProjects(), users: defaultUsers(settings), deleted: [] };
+  }
+
+  function load() {
+    try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
+    if (!db || !db.settings || !Array.isArray(db.projects)) { db = freshDb(); save(); }
+    db.settings = Object.assign(clone(FP.DEFAULT_SETTINGS), db.settings);
+    migrate();
+    return db;
+  }
+
+  // ปรับข้อมูลรุ่นเก่าให้เข้ากับรุ่นปัจจุบัน
+  function migrate() {
+    let changed = false;
+    // v2: ช่องค่าใช้จ่ายที่แจ้งลูกค้า
+    const samples = FP.sampleProjects();
+    db.projects.forEach(p => {
+      FP.FEE_MILESTONES.forEach(m => {
+        if (p[m.feeField] !== undefined) return;
+        const s = samples.find(x => x.id === p.id);
+        p[m.feeField] = s && p.dates[m.key] ? s[m.feeField] : '';
+        changed = true;
+      });
+    });
+    // v3: ผู้ใช้งานและ login (แทนตัวเลือก "ผู้ใช้งาน" เดิม)
+    if (!Array.isArray(db.users) || !db.users.length) { db.users = defaultUsers(db.settings); changed = true; }
+    if ('role' in db) { delete db.role; changed = true; }
+    // v4: เอา SLA ออกจากระบบ
+    ['sla', 'slaIsPlaceholder', 'warnRatio'].forEach(k => { if (k in db.settings) { delete db.settings[k]; changed = true; } });
+    // v5: ยกเลิกขั้นตอน "กฟส. เริ่มสำรวจออกแบบประมาณการ" (m4)
+    db.projects.forEach(p => FP.REMOVED_MILESTONES.forEach(k => { if (p.dates && k in p.dates) { delete p.dates[k]; changed = true; } }));
+    // v6: เชื่อมต่อ Google Sheets และรายการโครงการที่ถูกลบ (สำหรับซิงก์)
+    if (!db.settings.gsheet) { db.settings.gsheet = { url: '', key: '', auto: false, lastSync: '' }; changed = true; }
+    if (!Array.isArray(db.deleted)) { db.deleted = []; changed = true; }
+    if (changed) save();
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+
+  function newId() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  const findUser = username => db.users.find(u => u.username.toLowerCase() === String(username || '').trim().toLowerCase()) || null;
+
+  return {
+    load,
+    get settings() { return db.settings; },
+    get projects() { return db.projects; },
+    get users() { return db.users; },
+
+    // ---------- session ----------
+    currentUser() { return findUser(sessionStorage.getItem(SESSION_KEY)); },
+    login(username, password) {
+      const u = findUser(username);
+      if (!u || u.hash !== hashPw(password, u.salt)) return null;
+      sessionStorage.setItem(SESSION_KEY, u.username);
+      return u;
+    },
+    logout() { sessionStorage.removeItem(SESSION_KEY); },
+
+    // ---------- ผู้ใช้งาน ----------
+    addUser(username, name, role, password) {
+      if (findUser(username)) throw new Error('มีชื่อผู้ใช้นี้แล้ว');
+      db.users.push(makeUser(username.trim(), name.trim(), role, password));
+      save();
+    },
+    setPassword(username, password) {
+      const u = findUser(username); if (!u) throw new Error('ไม่พบผู้ใช้');
+      u.salt = Math.random().toString(36).slice(2, 10); u.hash = hashPw(password, u.salt); save();
+    },
+    checkPassword(username, password) { const u = findUser(username); return !!u && u.hash === hashPw(password, u.salt); },
+    deleteUser(username) { db.users = db.users.filter(u => u.username !== username); save(); },
+
+    // ---------- โครงการ ----------
+    getProject(id) { return db.projects.find(p => p.id === id) || null; },
+    upsertProject(p, byUser) {
+      p.updatedAt = new Date().toISOString();
+      p.updatedBy = byUser || '';
+      if (!p.id) { p.id = newId(); p.createdAt = p.updatedAt; db.projects.push(p); }
+      else {
+        const i = db.projects.findIndex(x => x.id === p.id);
+        if (i >= 0) db.projects[i] = p; else db.projects.push(p);
+      }
+      save();
+      return p;
+    },
+    deleteProject(id) {
+      db.projects = db.projects.filter(p => p.id !== id);
+      if (!db.deleted.includes(id)) db.deleted.push(id);   // จำไว้เพื่อลบใน Google Sheets ตอนซิงก์
+      save();
+    },
+    // ใส่โครงการตามที่ได้รับมา (จาก Google Sheets) โดยไม่เปลี่ยนเวลาแก้ไข
+    putRaw(p) {
+      const i = db.projects.findIndex(x => x.id === p.id);
+      if (i >= 0) db.projects[i] = p; else db.projects.push(p);
+      save();
+    },
+    // ลบข้อมูลตัวอย่าง (รหัสขึ้นต้นด้วย "sample") ออกจากเครื่อง — ใช้เมื่อเชื่อม Google Sheets แล้ว
+    removeSamples() {
+      const n = db.projects.length;
+      db.projects = db.projects.filter(p => !FP.isSampleId(p.id));
+      if (db.projects.length !== n) save();
+      return n - db.projects.length;
+    },
+    get deleted() { return db.deleted.slice(); },
+    clearDeleted(ids) { db.deleted = db.deleted.filter(x => !ids.includes(x)); save(); },
+    setSyncInfo(iso) { db.settings.gsheet = Object.assign({}, db.settings.gsheet, { lastSync: iso }); save(); },
+    saveSettings(s) { db.settings = s; save(); },
+
+    // ---------- สำรอง/นำเข้า ----------
+    exportJSON() { return JSON.stringify({ settings: db.settings, projects: db.projects, users: db.users }, null, 2); },
+    importJSON(text) {
+      const d = JSON.parse(text);
+      if (!d || !d.settings || !Array.isArray(d.projects)) throw new Error('รูปแบบไฟล์ไม่ถูกต้อง');
+      db.settings = Object.assign(clone(FP.DEFAULT_SETTINGS), d.settings);
+      db.projects = d.projects;
+      if (Array.isArray(d.users) && d.users.length) db.users = d.users;
+      migrate();
+      save();
+    },
+    resetSample() { db = freshDb(); save(); },
+    clearAll() { db.projects = []; save(); },
+    newId,
+  };
+})();

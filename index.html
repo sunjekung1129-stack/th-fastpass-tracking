@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PEA Thailand FastPass — ระบบติดตามโครงการงานขยายเขต 22–33 kV</title>
+  <link rel="preload" href="fonts/plexthai-thai-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/plexthai-thai-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="logged-out">
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#/dashboard" aria-label="PEA Thailand FastPass หน้าภาพรวม">
+        <span class="wm-pea">PEA</span>
+        <span class="brand-text">
+          <span class="brand-title">Thailand <b>FastPass</b></span>
+          <i class="wm-wire" aria-hidden="true"></i>
+          <span class="brand-sub">ระบบติดตามงานขยายเขต <span class="brand-kv">22–33 kV</span></span>
+        </span>
+      </a>
+      <nav class="nav" id="nav" aria-label="เมนูหลัก"></nav>
+      <div class="top-right">
+        <div id="syncBox"></div>
+        <div class="userbox" id="userBox"></div>
+      </div>
+    </div>
+  </header>
+  <div class="proto-banner">ต้นแบบ · ข้อมูลตัวอย่าง (สมมติ) · ข้อมูลบันทึกไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น</div>
+  <main id="main" class="main"></main>
+  <footer class="site-foot">
+    <b>PEA Thailand FastPass</b>
+    <span>ระบบติดตามงานขยายเขต 22–33 kV ของการไฟฟ้าส่วนภูมิภาค สำหรับโครงการลงทุนภายใต้ Thailand FastPass</span>
+  </footer>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <div id="modalRoot"></div>
+
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/connection.js"></script>
+  <script src="js/connection.local.js"></script><!-- ค่าจริง (ไม่ขึ้น GitHub) ถ้าไม่มีไฟล์นี้ ระบบใช้ข้อมูลในเครื่อง -->
+  <script src="js/calc.js"></script>
+  <script src="js/sample-data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
