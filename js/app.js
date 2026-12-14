@@ -116,7 +116,7 @@
   document.addEventListener('click', e => {
     const a = e.target.closest && e.target.closest('[data-filter]');
     if (!a) return;
-    Object.assign(listFilter, { q: '', office: isCentral() ? dashOffice : '', status: '', step: '' }, JSON.parse(a.dataset.filter));
+    Object.assign(listFilter, { q: '', office: isCentral() ? dashOffice : '', status: '', step: '', sla: '' }, JSON.parse(a.dataset.filter));
   });
   // เงาแถบบนเมื่อเลื่อนหน้า
   window.addEventListener('scroll', () => {
@@ -338,8 +338,20 @@
 
   const filterAttr = o => `data-filter="${esc(JSON.stringify(o))}"`;
 
+  // ป้ายสถานะ SLA ของช่วง (x = รายการใน state.segs) — SLA นับเป็นวันทำการ หักวันยกเว้นแล้ว
+  function slaTip(x) { return `SLA ${x.sla} วันทำการ ใช้ไป ${fmtN(x.used)} วันทำการ${x.except ? ` (หักวันยกเว้น ${fmtN(x.except)} วัน)` : ''}`; }
+  function slaChip(x) {
+    if (!x || !x.sla || x.used === null) return '';
+    const tip = `data-tip="${esc(slaTip(x))}"`;
+    if (x.slaStatus === 'over') return `<span class="sla-chip over" ${tip}>เกิน SLA ${fmtN(x.over)} วัน</span>`;
+    if (x.phase === 'running') return x.left === 0
+      ? `<span class="sla-chip due" ${tip}>ครบกำหนด SLA วันนี้</span>`
+      : `<span class="sla-chip ok" ${tip}>เหลือ ${fmtN(x.left)} วันตาม SLA</span>`;
+    return `<span class="sla-chip ok" ${tip}>ทัน SLA</span>`;
+  }
+
   // ---------- หน้า: ภาพรวม ----------
-  // แนวคิด: แผนภาพเส้นเดี่ยว (single-line diagram) แนวตั้ง — สายไฟหนึ่งเส้นผ่าน 9 สถานี (ขั้นตอน) ลงไปถึงการจ่ายไฟ
+  // แนวคิด: แผนภาพเส้นเดี่ยว (single-line diagram) แนวตั้ง — สายไฟหนึ่งเส้นผ่าน 10 สถานี (ขั้นตอน) ลงไปถึงการจ่ายไฟ
   let dashOffice = '';
   const MAX_CHIPS = 6;
 
@@ -368,6 +380,7 @@
       lede = active ? `อีก ${active} โครงการกำลังดำเนินการ เลือกสถานะด้านล่างเพื่อดูรายชื่อ` : 'ทุกโครงการจ่ายไฟครบแล้ว';
     }
     const quick = (k, label, n) => `<a class="dq ${k}" href="#/projects" ${filterAttr({ status: k })}><i aria-hidden="true"></i>${label}<b>${n}</b></a>`;
+    const late = rows.filter(r => r.s.running && r.s.running.slaStatus === 'over');
     // วงกลมบอกสัดส่วนโครงการที่จ่ายไฟแล้ว (มาตรวัดค่าเดียว: รางจาง + เส้นสีเดียวกัน)
     const pct = rows.length ? Math.round(done.length / rows.length * 100) : 0;
     const R = 52, C = 2 * Math.PI * R;
@@ -392,6 +405,7 @@
       <div class="dash-bar">
         ${rows.length ? `<nav class="dash-quick" aria-label="เปิดรายการโครงการตามสถานะ">
           ${quick('pea', 'รอ กฟส. ดำเนินการ', pea.length)}${quick('customer', 'รอลูกค้า', cust.length)}${quick('done', 'จ่ายไฟแล้ว', done.length)}
+          ${late.length ? `<a class="dq late" href="#/projects" ${filterAttr({ sla: 'over' })}><i aria-hidden="true"></i>ขั้นปัจจุบันเกิน SLA<b>${late.length}</b></a>` : ''}
         </nav>` : '<span></span>'}
         <div class="dash-tools">
           ${central ? `<select id="dashOffice" aria-label="เลือก กฟส. ที่จะดู"><option value="">ทุก กฟส.</option>${offices().map(o => `<option ${o === dashOffice ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : ''}
@@ -402,8 +416,8 @@
 
     // --- แผนภาพเส้นเดี่ยวแนวตั้ง: หนึ่งแถว = หนึ่งขั้นตอน เลขขั้นอยู่ในวงกลมบนสาย ---
     // โครงการแสดงเป็นชื่อบริษัทในแถวของขั้นตอนที่กำลังรอ พร้อมจำนวนวันที่รอมาแล้ว
-    const pj = (r, i) => `<a class="pj" style="--d:${i}" href="#/project/${esc(r.p.id)}"
-        data-tip="${esc(`${r.p.company}\n${r.p.projectName}\n${r.p.office}` + (r.s.running ? `\nรอขั้นนี้มาแล้ว ${fmtN(r.s.running.days)} ${u}` : `\nจ่ายไฟเมื่อ ${calc.thDate(r.p.dates[MS[MS.length - 1].key])}`))}">
+    const pj = (r, i) => `<a class="pj ${r.s.running && r.s.running.slaStatus === 'over' ? 'over' : ''}" style="--d:${i}" href="#/project/${esc(r.p.id)}"
+        data-tip="${esc(`${r.p.company}\n${r.p.projectName}\n${r.p.office}` + (r.s.running ? `\nรอขั้นนี้มาแล้ว ${fmtN(r.s.running.days)} ${u}` + (r.s.running.sla ? `\n${slaTip(r.s.running)}${r.s.running.over ? `\nเกิน SLA ${r.s.running.over} วัน` : ''}` : '') : `\nจ่ายไฟเมื่อ ${calc.thDate(r.p.dates[MS[MS.length - 1].key])}`))}">
         <span class="pj-name">${esc(r.p.company)}</span>${r.s.running ? `<span class="pj-days">${fmtN(r.s.running.days)} ${u}</span>` : ''}</a>`;
     const chipsOf = (list, filter, none) => list.length
       ? list.slice(0, MAX_CHIPS).map(pj).join('') +
@@ -430,7 +444,7 @@
         <span class="st-rail" aria-hidden="true"><span class="st-node">${no}</span></span>
         <div class="st-step">
           <h3><span class="sr">ขั้นที่ ${no} </span>${esc(seg.doing)}</h3>
-          <p><span class="owner-tag ${seg.owner}">${ownerText[seg.owner]}</span>${a !== null
+          <p><span class="owner-tag ${seg.owner}">${ownerText[seg.owner]}</span>${seg.sla ? `<span class="st-sla">SLA ${seg.sla} วันทำการ</span>` : ''}${a !== null
             ? `<span data-tip="${esc(`คิดจาก ${xs.length} โครงการที่ผ่านขั้นนี้แล้ว`)}">ใช้เวลาเฉลี่ย ${fmtN(a, a < 10 ? 1 : 0)} ${u}</span>` : ''}</p>
         </div>
         <a class="st-count" href="#/projects" ${filterAttr({ step: String(i) })} aria-label="${inStep.length} งาน"><b>${inStep.length}</b><span>งาน</span></a>
@@ -464,7 +478,7 @@
       <div class="sec-head"><h2>รอนานที่สุดในขั้นตอนปัจจุบัน</h2>${waiting.length ? `<a href="#/projects" ${filterAttr({})}>ดูรายการทั้งหมด</a>` : ''}</div>
       ${waiting.length ? `<ol class="wait-list">${waiting.map(r => `<li><a href="#/project/${esc(r.p.id)}">
           <span class="wl-main"><b>${esc(r.p.company)}</b><span><span class="owner-tag ${r.s.running.seg.owner}">ขั้นที่ ${r.s.li + 2} ${esc(r.s.running.seg.doing)}</span>, ${esc(r.p.office)}</span></span>
-          <span class="wl-days"><b>${fmtN(r.s.running.days)}</b> ${u}</span></a></li>`).join('')}</ol>`
+          <span class="wl-days"><b>${fmtN(r.s.running.days)}</b> ${u}${r.s.running.slaStatus === 'over' ? `<small class="wl-over">เกิน SLA ${fmtN(r.s.running.over)}</small>` : ''}</span></a></li>`).join('')}</ol>`
         : `<p class="sec-empty">ไม่มีโครงการที่กำลังดำเนินการ</p>`}
     </section>`;
 
@@ -518,7 +532,7 @@
 
   // ---------- หน้า: รายการโครงการ ----------
   // แต่ละแถวมีรางขั้นตอน 9 สถานีแบบเดียวกับแผนภาพหน้าภาพรวม และบอกชัดว่าอยู่ "ขั้นที่ N" รออะไร มากี่วัน
-  const listFilter = { q: '', office: '', status: '', step: '', sort: 'status' };
+  const listFilter = { q: '', office: '', status: '', step: '', sla: '', sort: 'status' };
   const SORTS = { status: 'ตามสถานะ', wait: 'รอนานที่สุด', step: 'ใกล้จ่ายไฟที่สุด', updated: 'แก้ไขล่าสุด' };
 
   function viewProjects() {
@@ -553,7 +567,7 @@
 
     const bind = (id, key) => { const el = document.getElementById(id); if (el) el.addEventListener('input', () => { listFilter[key] = el.value; drawTable(); }); };
     bind('fq', 'q'); bind('foffice', 'office'); bind('fstep', 'step'); bind('fsort', 'sort');
-    document.getElementById('fclear').addEventListener('click', () => { Object.assign(listFilter, { q: '', office: '', status: '', step: '' }); viewProjects(); });
+    document.getElementById('fclear').addEventListener('click', () => { Object.assign(listFilter, { q: '', office: '', status: '', step: '', sla: '' }); viewProjects(); });
     document.getElementById('plTabs').addEventListener('click', e => {
       const b = e.target.closest('button[data-status]'); if (!b) return;
       listFilter.status = b.dataset.status; drawTable();
@@ -573,6 +587,7 @@
         if (q && ![p.requestNo, p.boiNo, p.company, p.projectName].join(' ').toLowerCase().includes(q)) return false;
         if (isCentral() && listFilter.office && p.office !== listFilter.office) return false;
         if (listFilter.step === 'done' && !s.done) return false;
+        if (listFilter.sla === 'over' && !(s.running && s.running.slaStatus === 'over')) return false;
         if (listFilter.step && listFilter.step !== 'done' && !(s.running && String(s.running.seg.index) === listFilter.step)) return false;
         return true;
       });
@@ -590,7 +605,7 @@
     return baseRows().filter(r => !listFilter.status || r.s.overall === listFilter.status).sort(cmp);
   }
 
-  // รางขั้นตอน 9 สถานี: ผ่านแล้ว = เส้นเข้ม, ช่วงที่กำลังรอ = สีผู้รับผิดชอบ (รอลูกค้าเป็นเส้นประ), ยังไม่ถึง = เทาอ่อน
+  // รางขั้นตอน 10 สถานี: ผ่านแล้ว = เส้นเข้ม, ช่วงที่กำลังรอ = สีผู้รับผิดชอบ (รอลูกค้าเป็นเส้นประ), ยังไม่ถึง = เทาอ่อน
   function track(s) {
     let h = `<span class="trk ${s.done ? 'done' : ''}" aria-hidden="true">`;
     for (let i = 0; i < MS.length; i++) {
@@ -606,7 +621,9 @@
     const n = k => base.filter(r => r.s.overall === k).length;
     const tab = (k, label, count) => `<button type="button" class="dq ${k} ${listFilter.status === k ? 'on' : ''}" data-status="${k}" aria-pressed="${listFilter.status === k}">${k ? '<i aria-hidden="true"></i>' : ''}${label}<b>${count}</b></button>`;
     document.getElementById('plTabs').innerHTML = tab('', 'ทั้งหมด', base.length) + tab('pea', 'รอ กฟส. ดำเนินการ', n('pea')) +
-      tab('customer', 'รอลูกค้าชำระเงิน', n('customer')) + tab('done', 'จ่ายไฟแล้ว', n('done')) + (n('empty') ? tab('empty', 'ยังไม่ได้บันทึก', n('empty')) : '');
+      tab('customer', 'รอลูกค้าชำระเงิน', n('customer')) + tab('done', 'จ่ายไฟแล้ว', n('done')) + (n('empty') ? tab('empty', 'ยังไม่ได้บันทึก', n('empty')) : '') +
+      `<button type="button" class="dq late ${listFilter.sla === 'over' ? 'on' : ''}" id="slaTab" aria-pressed="${listFilter.sla === 'over'}"><i aria-hidden="true"></i>ขั้นปัจจุบันเกิน SLA<b>${base.filter(r => r.s.running && r.s.running.slaStatus === 'over').length}</b></button>`;
+    document.getElementById('slaTab').addEventListener('click', () => { listFilter.sla = listFilter.sla === 'over' ? '' : 'over'; drawTable(); });
     const total = visibleProjects().length;
     document.getElementById('countPill').textContent = rows.length === total ? `${total} โครงการ` : `แสดง ${rows.length} จาก ${total} โครงการ`;
     const el = document.getElementById('listTable');
@@ -631,7 +648,7 @@
         </div>
         <div class="pl-prog">
           <div class="pl-step"><span class="pl-node ${owner}" aria-hidden="true">${s.done ? ICON.bolt(14) : s.li < 0 ? '–' : stepNo}</span>
-            <span class="pl-step-t"><b>${esc(stepText)}</b><small><span>${stepSub}</span>${since ? `<span>${since}</span>` : ''}</small></span></div>
+            <span class="pl-step-t"><b>${esc(stepText)}</b><small><span>${stepSub}</span>${since ? `<span>${since}</span>` : ''}${r ? slaChip(r) : ''}</small></span></div>
           ${s.li >= 0 ? track(s) : ''}
         </div>
         <div class="pl-days">${r
@@ -685,7 +702,7 @@
       const office = central ? (listFilter.office || dashOffice || offices()[0]) : me().role;
       const o = store.settings.offices.find(x => x.name === office) || {};
       draft = { id: null, requestNo: '', boiNo: '', company: '', projectName: '', sector: FP.SECTORS[0],
-        office, province: o.province || '', voltage: '22', loadKVA: '', contact: '', issue: '', dates: {},
+        office, province: o.province || '', voltage: '22', loadKVA: '', contact: '', dates: {}, notes: {}, except: {},
         surveyFee: '', constructionFee: '' };
     } else {
       const p = store.getProject(id);
@@ -694,6 +711,7 @@
         return;
       }
       draft = clone(p);
+      draft.notes = draft.notes || {}; draft.except = draft.except || {};
     }
     const field = (f, label, opts = {}) => `<div class="field"><label for="f_${f}" class="${opts.req ? 'req' : ''}">${label}</label>` +
       (opts.textarea ? `<textarea id="f_${f}" data-f="${f}" rows="3">${esc(draft[f])}</textarea>`
@@ -724,10 +742,13 @@
       <div class="pd">
         <section class="pd-sec pd-steps" aria-labelledby="tlTitle">
           <div class="pd-sec-head"><h2 id="tlTitle">บันทึกวันที่แต่ละขั้นตอน</h2>
-            <p>กรอกวันที่ตามลำดับจากบนลงล่าง ระบบนับจำนวน${unit()}ระหว่างขั้นตอนให้เอง</p></div>
-          <ol class="tl" id="timeline"></ol>
+            <p>กรอกวันที่ตามลำดับจากบนลงล่าง (ห้ามย้อนหลังขั้นก่อนหน้า) ระบบนับวันและเทียบ SLA ให้เอง SLA รวมของ PEA ${FP.SLA_TOTAL} วันทำการ ถ้าล่าช้าเพราะเหตุภายนอก ใส่วันยกเว้นและปัญหา/อุปสรรคในแถวของขั้นนั้น</p></div>
+          <ul class="stp-key" aria-label="ความหมายของแถบสี">
+            <li class="k-done">เสร็จแล้ว ทัน SLA</li><li class="k-over">เกิน SLA</li><li class="k-pea">กำลังดำเนินการ (PEA)</li><li class="k-customer">รอผู้ขอใช้ไฟฟ้า</li><li class="k-wait">ยังไม่ถึงขั้นนี้</li>
+          </ul>
+          <div class="stp" id="timeline"></div>
         </section>
-        <aside class="pd-sec pd-info" aria-labelledby="infoTitle">
+        <section class="pd-sec pd-info" aria-labelledby="infoTitle">
           <div class="pd-sec-head"><h2 id="infoTitle">ข้อมูลโครงการ</h2><p>ช่องที่มี * ต้องกรอก</p></div>
           <div class="form-grid">
             ${field('requestNo', 'เลขที่คำร้อง', { req: true })}
@@ -744,14 +765,13 @@
               ${field('loadKVA', 'ขนาดโหลดที่ขอ (kVA)', { type: 'number' })}
             </div>
             ${field('contact', 'ผู้ประสานงานลูกค้า / โทร')}
-            ${field('issue', 'ปัญหา / อุปสรรค', { textarea: true })}
           </div>
           <div class="pd-fees">
             <h3>ค่าใช้จ่ายที่แจ้งลูกค้า</h3>
             <dl>${FP.FEE_MILESTONES.map(m => `<div><dt>${esc(m.feeLabel)}</dt><dd data-feev="${m.feeField}">${fmtBaht(draft[m.feeField])}</dd></div>`).join('')}</dl>
-            <p>กรอกจำนวนเงินได้ที่ขั้นตอนแจ้งค่าใช้จ่ายทางซ้าย</p>
+            <p>กรอกจำนวนเงินได้ในตารางขั้นตอนด้านบน (ขั้นที่ 2 และ 4)</p>
           </div>
-        </aside>
+        </section>
       </div>`;
 
     // เตือนก่อนออกจากหน้าถ้ามีข้อมูลที่ยังไม่บันทึก
@@ -792,16 +812,18 @@
         node = `<span class="pl-node ${r.seg.owner} big">${s.li + 2}</span>`;
         kicker = `ขั้นที่ ${s.li + 2} จาก ${MS.length}<span class="owner-tag ${r.seg.owner}">${r.seg.owner === 'pea' ? 'งานของ กฟส.' : 'รอลูกค้าชำระเงิน'}</span>`;
         title = esc(r.seg.doing);
-        text = `อยู่ในขั้นนี้มาแล้ว <b>${fmtN(r.days)} ${u}</b> ตั้งแต่ ${calc.thDate(draft.dates[MS[s.li].key], true)}`;
+        text = `อยู่ในขั้นนี้มาแล้ว <b>${fmtN(r.days)} ${u}</b> ตั้งแต่ ${calc.thDate(draft.dates[MS[s.li].key], true)}` +
+          (r.sla ? `<span class="pd-sla">SLA ขั้นนี้ ${r.sla} วันทำการ ใช้ไป ${fmtN(r.used)}${r.except ? ` (หักวันยกเว้น ${fmtN(r.except)})` : ''} ${slaChip(r)}</span>` : '<span class="pd-sla">ขั้นของผู้ขอใช้ไฟฟ้า ไม่นับ SLA</span>');
       }
       const stat = (k, v, cls) => `<div class="${cls || ''}"><dt>${k}</dt><dd><b>${s.li < 0 ? '–' : fmtN(v)}</b> ${u}</dd></div>`;
-      // รางขั้นตอนใหญ่ 9 สถานี: วงกลม ชื่อย่อ และวันที่
+      // รางขั้นตอนใหญ่ 10 สถานี: วงกลม ชื่อย่อ และวันที่ (ขั้นที่เกิน SLA เป็นวงสีแดง)
       const trk = MS.map((m, i) => {
         const val = draft.dates[m.key];
         const cur = !s.done && i === s.li + 1;
         const nodeCls = val ? 'on' : cur ? 'cur ' + (s.running ? s.running.seg.owner : 'pea') : '';
         const x = s.segs[i];
-        return `<li class="pt ${s.done ? 'all-done' : ''} ${nodeCls}">
+        const late = i > 0 && s.segs[i - 1].slaStatus === 'over';
+        return `<li class="pt ${s.done ? 'all-done' : ''} ${nodeCls} ${late ? 'late' : ''}">
           ${i < SEGS.length ? `<span class="pt-line ${s.done ? 'l-done' : lineCls(x)}" style="--k:${i}"></span>` : ''}
           <span class="pt-node">${val ? (i === MS.length - 1 ? ICON.bolt(14) : ICON.check(13)) : i + 1}</span>
           <span class="pt-name">${esc(m.short)}</span>
@@ -818,59 +840,79 @@
           </div>
           <dl class="pd-stats">
             ${stat('เวลารวม', s.totalDays, 'tot')}${stat('งานของ กฟส.', s.peaDays, 'pea')}${stat('รอลูกค้าชำระเงิน', s.customerDays, 'customer')}
+            <div class="late ${s.slaOver.length ? 'has' : ''}" data-tip="${esc(s.slaOver.length ? s.slaOver.map(x => `ขั้นที่ ${x.seg.index + 2} เกิน ${x.over} วัน`).join('\n') : 'ยังไม่มีขั้นที่เกิน SLA')}"><dt>ขั้นที่เกิน SLA</dt><dd><b>${s.li < 0 ? '–' : s.slaOver.length}</b> ขั้น</dd></div>
           </dl>
         </div>
         <div class="pd-trk-wrap"><ol class="pd-trk ${animate ? 'anim' : ''}" aria-label="ความคืบหน้า ${Math.max(0, s.li + 1)} จาก ${MS.length} ขั้นตอน">${trk}</ol></div>`;
     }
 
-    function drawProgress(focusKey, animate) {
+    function drawProgress(focusKey, animate, refocus) {
       const st = store.settings, today = calc.todayISO();
       const s = calc.state(draft, st, today);
       const u = unit();
       drawHero(s, animate);
 
+      // ตารางขั้นตอน: หนึ่งแถว = หนึ่งขั้น แถบสีซ้ายบอกสถานะ คอลัมน์ "ใช้เวลา" คือเวลาจากขั้นก่อนหน้าถึงขั้นนี้เทียบ SLA
+      const head = `<div class="stp-head" aria-hidden="true"><span>ขั้น</span><span>ขั้นตอน / ผู้รับผิดชอบ</span><span>SLA</span><span>วันที่ดำเนินการ</span><span>ใช้เวลา</span><span>วันยกเว้น</span><span>ปัญหา/อุปสรรค</span></div>`;
       let html = '';
       MS.forEach((m, i) => {
         const val = draft.dates[m.key] || '';
-        const enabled = i === 0 || !!draft.dates[MS[i - 1].key] || val;
-        const isNext = !val && i === s.li + 1;
-        const cls = val ? 'filled' : isNext ? 'next' : 'todo';
-        const prevSeg = i > 0 ? s.segs[i - 1] : null, nextSeg = i < SEGS.length ? s.segs[i] : null;
-        const actor = m.actor === 'pea' ? 'กฟส. เป็นผู้ดำเนินการ' : 'ลูกค้าเป็นผู้ดำเนินการ';
-        html += `<li class="tl-ms ${cls}">
-          <span class="tl-rail" aria-hidden="true">
-            ${prevSeg ? `<i class="tl-in ${lineCls(prevSeg)}"></i>` : ''}${nextSeg ? `<i class="tl-out ${lineCls(nextSeg)}"></i>` : ''}
-            <span class="tl-node ${isNext && s.running ? s.running.seg.owner : ''}">${val ? (i === MS.length - 1 ? ICON.bolt(14) : ICON.check(14)) : i + 1}</span>
-          </span>
-          <div class="tl-body">
-            <div class="tl-label"><span class="sr">ขั้นที่ ${i + 1} </span>${esc(m.label)}${isNext ? '<span class="tl-next">กรอกขั้นนี้ต่อ</span>' : ''}</div>
-            <div class="tl-sub">${actor}</div>
-            ${m.feeField ? `<div class="fee"><label for="fee_${m.feeField}">${esc(m.feeLabel)}</label>
-              <span class="fee-in"><input type="number" id="fee_${m.feeField}" data-fee="${m.feeField}" min="0" step="0.01" inputmode="decimal"
-                value="${hasVal(draft[m.feeField]) ? draft[m.feeField] : ''}" placeholder="0.00"><span>บาท</span></span></div>` : ''}
+        const enabled = i === 0 || !!draft.dates[MS[i - 1].key] || !!val;
+        const x = i > 0 ? s.segs[i - 1] : null;          // ช่วงเวลาที่ปิดด้วยขั้นนี้
+        const minDate = i > 0 ? (draft.dates[MS[i - 1].key] || '') : '';
+        const exc = draft.except[m.key], note = draft.notes[m.key] || '';
+        // สถานะแถว → สีแถบ
+        let st;
+        if (val) st = x && x.slaStatus === 'over' ? 'over' : 'done';
+        else if (x && x.phase === 'running') st = x.slaStatus === 'over' ? 'over run' : 'run ' + x.seg.owner;
+        else if (i === 0) st = 'run customer';
+        else st = 'wait';
+        const isNow = !val && enabled;
+        const badge = val ? (st === 'over' ? i + 1 : (i === MS.length - 1 ? ICON.bolt(15) : ICON.check(15))) : i + 1;
+        // คอลัมน์ใช้เวลา
+        let used;
+        if (i === 0) used = val ? '<span class="stp-muted">เริ่มนับ</span>' : '<span class="stp-muted">–</span>';
+        else if (x.phase === 'done') used = `<span class="stp-days"><b>${fmtN(x.days)}</b> ${u}</span>${x.sla ? slaChip(x) : '<span class="stp-muted">เวลาของลูกค้า</span>'}`;
+        else if (x.phase === 'running') used = `<span class="stp-days"><b>${fmtN(x.days)}</b> ${u}</span><span class="stp-muted">นับถึงวันนี้</span>${x.sla ? slaChip(x) : ''}`;
+        else used = '<span class="stp-muted">–</span>';
+        html += `<div class="stp-row ${st} ${isNow ? 'now' : ''}" role="group" aria-label="ขั้นที่ ${i + 1} ${esc(m.label)}">
+          <div class="stp-c stp-no"><span class="stp-badge">${badge}</span></div>
+          <div class="stp-c stp-name">
+            <b>${esc(m.label)}</b>${isNow ? '<span class="tl-next">กรอกขั้นนี้</span>' : ''}
+            <span class="stp-unit">${esc(m.unit)}</span>
+            ${m.note ? `<span class="stp-note">${esc(m.note)}</span>` : ''}
+            ${m.feeField ? `<label class="stp-fee"><span>${esc(m.feeLabel)}</span><span class="fee-in"><input type="number" id="fee_${m.feeField}" data-fee="${m.feeField}" min="0" step="0.01" inputmode="decimal"
+                value="${hasVal(draft[m.feeField]) ? draft[m.feeField] : ''}" placeholder="0.00" ${enabled ? '' : 'disabled'}><span>บาท</span></span></label>` : ''}
           </div>
-          <div class="tl-date">
-            <input type="date" data-ms="${m.key}" value="${val}" max="${today}" ${enabled ? '' : 'disabled'} aria-label="วันที่ ${esc(m.label)}">
-            ${val ? `<span>${calc.thDate(val, true)}</span>` : !enabled ? '<span>กรอกขั้นก่อนหน้าก่อน</span>' : ''}
+          <div class="stp-c stp-sla" data-th="SLA">${m.sla ? `<b>${m.sla}</b> วันทำการ` : '<span class="stp-muted">ไม่มี</span>'}</div>
+          <div class="stp-c stp-date" data-th="วันที่ดำเนินการ">
+            <input type="date" data-ms="${m.key}" value="${val}" ${minDate ? `min="${minDate}"` : ''} max="${today}" ${enabled ? '' : 'disabled'} aria-label="วันที่ ${esc(m.label)}">
+            <small>${val ? calc.thDate(val, true) : !enabled ? 'กรอกขั้นก่อนหน้าก่อน' : minDate ? `ตั้งแต่ ${calc.thDate(minDate)}` : ''}</small>
           </div>
-        </li>`;
-        if (nextSeg) {
-          const x = nextSeg;
-          const who = x.seg.owner === 'pea' ? 'งานของ กฟส.' : 'รอลูกค้าชำระเงิน';
-          let body;
-          if (x.phase === 'done') body = `<span class="tl-days"><b>${fmtN(x.days)}</b> ${u}</span><span class="owner-tag ${x.seg.owner}">${who}</span>`;
-          else if (x.phase === 'running') body = `<span class="tl-days run"><b>${fmtN(x.days)}</b> ${u}</span><span class="owner-tag ${x.seg.owner}">${esc(x.seg.doing)}</span><span class="tl-today">นับถึงวันนี้</span>`;
-          else body = `<span class="owner-tag ${x.seg.owner}">${who}</span>`;
-          html += `<li class="tl-seg ${x.phase} ${x.seg.owner}" aria-hidden="${x.phase === 'pending'}">
-            <span class="tl-rail"><i class="tl-full ${lineCls(x)}"></i></span>
-            <div class="tl-seg-body">${body}</div>
-          </li>`;
-        }
+          <div class="stp-c stp-used" data-th="ใช้เวลา">${used}</div>
+          <div class="stp-c stp-exc" data-th="วันยกเว้น">${m.sla && enabled
+            ? `<input type="number" min="0" step="1" inputmode="numeric" data-exc="${m.key}" value="${hasVal(exc) ? exc : ''}" placeholder="0" ${enabled ? '' : 'disabled'} aria-label="วันยกเว้นขั้นที่ ${i + 1} (วันทำการ ไม่นับ SLA)"><small>วัน</small>`
+            : '<span class="stp-muted">–</span>'}</div>
+          <div class="stp-c stp-issue" data-th="ปัญหา/อุปสรรค">${enabled
+            ? `<textarea rows="1" data-note="${m.key}" placeholder="ถ้ามี" aria-label="ปัญหา/อุปสรรคขั้นที่ ${i + 1}">${esc(note)}</textarea>`
+            : (note ? `<span>${esc(note)}</span>` : '<span class="stp-muted">–</span>')}</div>
+        </div>`;
       });
+      html = head + html;
       const tl = document.getElementById('timeline');
       tl.innerHTML = html;
       tl.querySelectorAll('input[data-ms]').forEach(inp => inp.addEventListener('change', () => {
-        if (inp.value) draft.dates[inp.dataset.ms] = inp.value; else delete draft.dates[inp.dataset.ms];
+        const k = inp.dataset.ms, i = MS.findIndex(m => m.key === k);
+        const prev = i > 0 ? draft.dates[MS[i - 1].key] : '';
+        // ห้ามย้อนหลังวันที่ของขั้นก่อนหน้า และห้ามเป็นวันในอนาคต
+        if (inp.value && prev && inp.value < prev) {
+          toast(`ห้ามใส่วันที่ย้อนหลังขั้นที่ ${i} (${calc.thDate(prev)})`, 'err'); inp.value = draft.dates[k] || ''; return;
+        }
+        if (inp.value && inp.value > today) { toast('ห้ามใส่วันที่ในอนาคต', 'err'); inp.value = draft.dates[k] || ''; return; }
+        const nextKey = i < MS.length - 1 ? MS[i + 1].key : null;
+        if (inp.value && nextKey && draft.dates[nextKey] && draft.dates[nextKey] < inp.value)
+          toast(`วันที่นี้อยู่หลังขั้นที่ ${i + 2} ที่กรอกไว้แล้ว กรุณาแก้ขั้นที่ ${i + 2} ด้วย`, 'err');
+        if (inp.value) draft.dates[k] = inp.value; else delete draft.dates[k];
         markDirty(true);
         const idx = MS.findIndex(m => m.key === inp.dataset.ms);
         drawProgress(inp.value && idx < MS.length - 1 ? MS[idx + 1].key : inp.dataset.ms);
@@ -881,11 +923,31 @@
         const v = document.querySelector(`[data-feev="${inp.dataset.fee}"]`);
         if (v) v.textContent = fmtBaht(draft[inp.dataset.fee]);
       }));
+      tl.querySelectorAll('input[data-exc]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          const v = inp.value === '' ? '' : Math.max(0, Math.floor(Number(inp.value)));
+          if (v === '' || isNaN(v)) delete draft.except[inp.dataset.exc]; else draft.except[inp.dataset.exc] = v;
+          markDirty(true);
+        });
+        // คำนวณ SLA ใหม่หลังโฟกัสย้ายไปช่องถัดไปแล้ว แล้วคืนโฟกัสให้ช่องนั้น
+        inp.addEventListener('change', () => setTimeout(() => {
+          const el = document.activeElement, d = (el && el.dataset) || {};
+          const sel = d.exc ? `input[data-exc="${d.exc}"]` : d.note ? `textarea[data-note="${d.note}"]` : d.ms ? `input[data-ms="${d.ms}"]` : d.fee ? `input[data-fee="${d.fee}"]` : null;
+          drawProgress(null, false, sel && tl.contains(el) ? sel : null);
+        }, 0));
+      });
+      tl.querySelectorAll('textarea[data-note]').forEach(ta => {
+        const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
+        fit();
+        ta.addEventListener('input', () => { draft.notes[ta.dataset.note] = ta.value; markDirty(true); fit(); });
+      });
       if (focusKey) { const f = tl.querySelector(`input[data-ms="${focusKey}"]`); if (f && !f.disabled) f.focus(); }
+      if (refocus) { const f = tl.querySelector(refocus); if (f) f.focus(); }
     }
     drawProgress(null, true);
 
     document.getElementById('saveBtn').addEventListener('click', () => {
+      Object.keys(draft.notes).forEach(k => { draft.notes[k] = String(draft.notes[k] || '').trim(); if (!draft.notes[k]) delete draft.notes[k]; });
       const errs = calc.validate(draft);
       const box = document.getElementById('errors');
       if (errs.length) {
@@ -933,7 +995,7 @@
             <div class="field"><label for="gsKey">รหัสเชื่อมต่อ (API_KEY ในสคริปต์)</label>
               <input type="password" id="gsKey" value="${esc(store.settings.gsheet.key)}" style="width:100%" autocomplete="off"></div>
             <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="gsAuto" ${store.settings.gsheet.auto ? 'checked' : ''}> ซิงก์อัตโนมัติเมื่อเข้าสู่ระบบ และทุกครั้งที่บันทึก/ลบ</label>
-            ${FP.CONNECTION && FP.CONNECTION.gsheetUrl && !store.settings.gsheet.url ? '<div class="hint">ตอนนี้ใช้ค่าจากไฟล์ js/connection.js — ถ้ากรอกด้านบน จะใช้ค่าที่กรอกแทนเฉพาะเครื่องนี้</div>' : ''}
+            ${FP.CONNECTION && FP.CONNECTION.gsheetUrl && !store.settings.gsheet.url ? '<div class="hint">ตอนนี้ใช้ค่าจากไฟล์ js/env.local.js ถ้ากรอกด้านบน จะใช้ค่าที่กรอกแทนเฉพาะเครื่องนี้</div>' : ''}
           </div>
           <div class="actions" style="margin-top:16px">
             <button class="btn" id="gsSave">${ICON.check(16)} บันทึกการเชื่อมต่อ</button>
@@ -949,7 +1011,7 @@
               <li>คัดลอก Web app URL มาใส่ด้านบน พร้อมรหัสเชื่อมต่อ แล้วกด <b>ทดสอบการเชื่อมต่อ</b></li>
               <li>กด <b>ซิงก์ตอนนี้</b> เพื่อส่งข้อมูลเดิมขึ้นชีต</li>
             </ol>
-            <div class="hint">รายละเอียดเต็มอยู่ในไฟล์ <code>google-apps-script/วิธีตั้งค่า.md</code> · ถ้าต้องการให้ทุกเครื่องเชื่อมอัตโนมัติ ให้ใส่ค่าในไฟล์ <code>js/connection.js</code></div>
+            <div class="hint">รายละเอียดเต็มอยู่ในไฟล์ <code>google-apps-script/วิธีตั้งค่า.md</code> · ถ้าต้องการให้ทุกเครื่องเชื่อมอัตโนมัติ ให้ใส่ค่าในไฟล์ <code>js/env.local.js</code></div>
           </details>
         </div>
         <div class="card integ">

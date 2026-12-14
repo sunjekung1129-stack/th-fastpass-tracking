@@ -1,4 +1,4 @@
-// การคำนวณวันที่ ระยะเวลา และสถานะ SLA ของแต่ละโครงการ
+// การคำนวณวันที่ ระยะเวลา และสถานะ SLA (วันทำการ หักวันยกเว้น) ของแต่ละโครงการ
 window.FP = window.FP || {};
 
 FP.calc = (function () {
@@ -52,17 +52,32 @@ FP.calc = (function () {
     return li;
   }
 
+  // วันยกเว้นของขั้น (ไม่นับใน SLA) — จำนวนเต็มไม่ติดลบ
+  function exceptOf(p, key) {
+    const v = Number(((p.except || {})[key]));
+    return isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  }
+
   // สถานะของโครงการ ณ วันที่ today
   // overall: 'empty' = ยังไม่บันทึก, 'pea' = รอ กฟส. ดำเนินการ, 'customer' = รอลูกค้า, 'done' = จ่ายไฟแล้ว
+  // แต่ละช่วงมีผล SLA: sla (วันทำการ), used = วันทำการที่ใช้ − วันยกเว้น, slaStatus 'ok' | 'over' | null (ไม่มี SLA)
   function state(p, settings, today) {
     today = today || todayISO();
     const li = lastIndex(p);
+    const working = { dayMode: 'working', holidays: settings.holidays || [] };   // SLA นับเป็นวันทำการเสมอ
     const segs = SEGS.map((s, i) => {
       const a = p.dates[MS[i].key], b = p.dates[MS[i + 1].key];
-      let phase = 'pending', days = null;
-      if (i < li) { phase = 'done'; days = between(a, b, settings); }
-      else if (i === li && li < MS.length - 1) { phase = 'running'; days = Math.max(0, between(a, today, settings)); }
-      return { seg: s, phase, days };
+      let phase = 'pending', days = null, end = null;
+      if (i < li) { phase = 'done'; end = b; days = between(a, b, settings); }
+      else if (i === li && li < MS.length - 1) { phase = 'running'; end = today; days = Math.max(0, between(a, today, settings)); }
+      const out = { seg: s, phase, days, sla: s.sla, except: exceptOf(p, s.to.key), used: null, slaStatus: null, over: 0, left: null };
+      if (s.sla && end) {
+        out.used = Math.max(0, Math.max(0, between(a, end, working)) - out.except);
+        out.over = Math.max(0, out.used - s.sla);
+        out.left = Math.max(0, s.sla - out.used);
+        out.slaStatus = out.over > 0 ? 'over' : 'ok';
+      }
+      return out;
     });
     const done = li === MS.length - 1;
     const running = segs.find(x => x.phase === 'running') || null;
@@ -70,8 +85,10 @@ FP.calc = (function () {
       .reduce((acc, x) => acc + x.days, 0);
     const overall = li < 0 ? 'empty' : done ? 'done' : running.seg.owner;
 
+    const slaOver = segs.filter(x => x.slaStatus === 'over');
     return {
-      li, done, running, segs, overall,
+      li, done, running, segs, overall, slaOver,
+      slaOverDays: slaOver.reduce((a, x) => a + x.over, 0),
       totalDays: sum(), peaDays: sum('pea'), customerDays: sum('customer'),
       stepLabel: li < 0 ? 'ยังไม่ได้บันทึก' : done ? 'จ่ายไฟแล้ว' : running.seg.waiting,
     };
@@ -93,9 +110,15 @@ FP.calc = (function () {
       if (d > today) errors.push(`"${MS[i].label}" เป็นวันในอนาคต (${thDate(d)})`);
       if (i > 0) {
         const prev = p.dates[MS[i - 1].key];
-        if (prev && d < prev) errors.push(`"${MS[i].label}" (${thDate(d)}) อยู่ก่อน "${MS[i - 1].label}" (${thDate(prev)})`);
+        if (prev && d < prev) errors.push(`ขั้นที่ ${i + 1} "${MS[i].label}" (${thDate(d)}) ย้อนหลังขั้นที่ ${i} (${thDate(prev)}) — ห้ามใส่วันที่ย้อนหลังขั้นก่อนหน้า`);
       }
     }
+    MS.forEach((m, i) => {
+      const v = (p.except || {})[m.key];
+      if (v === '' || v === null || v === undefined) return;
+      if (!m.sla) { errors.push(`ขั้นที่ ${i + 1} ไม่มี SLA จึงไม่ต้องใส่วันยกเว้น`); return; }
+      if (isNaN(v) || Number(v) < 0 || !Number.isInteger(Number(v))) errors.push(`วันยกเว้นของขั้นที่ ${i + 1} ต้องเป็นจำนวนเต็มไม่ติดลบ`);
+    });
     FP.FEE_MILESTONES.forEach(m => {
       const v = p[m.feeField];
       if (v === '' || v === null || v === undefined) return;
@@ -105,5 +128,5 @@ FP.calc = (function () {
     return errors;
   }
 
-  return { toUTC, fmtISO, todayISO, addDays, thDate, between, lastIndex, state, validate };
+  return { toUTC, fmtISO, todayISO, addDays, thDate, between, lastIndex, exceptOf, state, validate };
 })();

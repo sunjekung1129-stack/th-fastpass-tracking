@@ -1,5 +1,7 @@
 # ค่าเชื่อมต่อ Google Sheets จริง (มีรหัสลับ) ห้ามขึ้น GitHub
-js/connection.local.js
+js/env.local.js
+.env.local
+.env*.local
 
 # ไฟล์ของเครื่องมือ AI / skills
 .agents/

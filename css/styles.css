@@ -521,7 +521,7 @@ button.dq { background: #fff; cursor: pointer; font: inherit; }
 .pd-stats dd b { font-size: 28px; line-height: 1.15; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 
 .pd-trk-wrap { overflow-x: auto; margin: 22px -8px 0; padding: 4px 8px 2px; }
-.pd-trk { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(76px, 1fr)); min-width: 720px; }
+.pd-trk { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(10, minmax(76px, 1fr)); min-width: 800px; }
 .pt { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 4px; }
 .pt-line { position: absolute; top: 15px; left: 50%; width: 100%; height: 4px; background: #e6e2ec; transform-origin: left; }
 .pt-line.l-pea { background: var(--series-pea); }
@@ -923,4 +923,133 @@ body.logged-out .site-foot { display: none; }
   .brand-title { font-size: 15px; }
   .lockup .wm-pea { font-size: 44px; }
   .lk-text b { font-size: 21px; }
+}
+
+/* ---------- SLA (วันทำการ) วันยกเว้น และปัญหา/อุปสรรครายขั้น ---------- */
+.sla-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; line-height: 1.5; padding: 1px 9px; border-radius: 999px; white-space: nowrap; cursor: default; }
+.sla-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sla-chip.ok { color: var(--series-done-ink); background: var(--series-done-soft); }
+.sla-chip.due { color: #8a5a00; background: #fff3d6; }
+.sla-chip.over { color: var(--critical-text); background: var(--critical-soft); }
+
+.tl-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.tl-sla { font-size: 12px; font-weight: 600; color: var(--brand); background: var(--brand-soft); padding: 0 8px; border-radius: 6px; }
+.tl-nosla { font-size: 12px; color: var(--text-3); }
+.tl-note { margin-top: 4px; font-size: 12.5px; color: var(--text-2); padding-left: 10px; border-left: 2px dashed var(--axis); }
+.tl-extra { display: grid; gap: 8px; margin-top: 10px; }
+.tl-exc { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); flex-wrap: wrap; }
+.tl-exc > span:first-child { font-weight: 600; color: var(--text); }
+.tl-exc input { width: 72px; min-height: 34px; padding: 4px 10px; text-align: right; font-variant-numeric: tabular-nums; }
+.tl-issue { display: grid; gap: 4px; font-size: 13px; }
+.tl-issue > span { font-weight: 600; color: var(--text); }
+.tl-issue textarea { width: 100%; min-height: 36px; padding: 7px 10px; font-size: 14px; line-height: 1.45; resize: vertical; overflow: hidden; }
+.tl-issue textarea:not(:placeholder-shown) { border-color: #f0c9a8; background: #fffaf5; }
+.tl-slatext { font-size: 12.5px; color: var(--text-3); }
+.tl-seg.late .tl-days b { color: var(--critical-text); }
+
+.pt.late .pt-node { border-color: var(--critical); box-shadow: 0 0 0 4px var(--critical-soft); }
+.pd-sla { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: 13.5px; color: var(--text-2); }
+.pd-stats .late dt::before { background: var(--critical); }
+.pd-stats .late.has dd b { color: var(--critical-text); }
+
+.st-sla { font-size: 12px; font-weight: 600; color: var(--brand); background: var(--brand-soft); padding: 0 7px; border-radius: 6px; margin-left: 8px; }
+.pj.over { box-shadow: inset 0 0 0 1.5px rgba(220, 60, 61, .55); }
+.pj.over .pj-days { color: var(--critical-text); }
+.dq.late i { background: var(--critical); }
+.mast .dq.late i { box-shadow: 0 0 10px rgba(255, 90, 90, .9); }
+.wl-over { display: block; font-size: 11.5px; font-weight: 600; color: var(--critical-text); text-align: right; }
+.pl-step-t small .sla-chip { font-size: 11.5px; padding: 0 8px; }
+
+/* =====================================================================
+   ตารางขั้นตอน (หน้ารายละเอียด): หนึ่งแถว = หนึ่งขั้น แถบสีซ้ายบอกสถานะ
+   เขียว = เสร็จทัน SLA, แดง = เกิน SLA, ฟ้า = PEA กำลังทำ, ส้ม = รอผู้ขอใช้ไฟฟ้า, เทา = ยังไม่ถึง
+   ===================================================================== */
+.pd { grid-template-columns: minmax(0, 1fr); gap: 44px; }
+.stp { --c-done: #00a884; --c-over: #dc3c3d; --c-pea: #257de0; --c-customer: #f47230; --c-wait: #d9d4e2;
+  border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: #fff; }
+.stp-head, .stp-row { display: grid; grid-template-columns: 58px minmax(230px, 1.6fr) 92px 178px 172px 96px minmax(190px, 1.3fr); }
+.stp-head { background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.stp-head span { padding: 10px 12px; }
+.stp-head span:first-child { text-align: center; }
+.stp-row { position: relative; border-bottom: 1px solid var(--grid); background: #fff; transition: background .15s; }
+.stp-row:last-child { border-bottom: none; }
+.stp-row::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--band, var(--c-wait)); }
+.stp-c { padding: 14px 12px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; border-left: 1px solid var(--grid); }
+.stp-c:first-child { border-left: none; align-items: center; padding-left: 16px; }
+
+/* สีตามสถานะ */
+.stp-row.done { --band: var(--c-done); }
+.stp-row.over { --band: var(--c-over); background: #fff7f7; }
+.stp-row.run.pea { --band: var(--c-pea); background: #f4f8fe; }
+.stp-row.run.customer { --band: var(--c-customer); background: #fff7f0; }
+.stp-row.wait { --band: var(--c-wait); background: #fcfbfd; }
+.stp-row.wait .stp-name b, .stp-row.wait .stp-sla { color: var(--text-3); }
+
+.stp-badge { width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13.5px; font-weight: 700;
+  font-variant-numeric: tabular-nums; background: #fff; color: var(--text-3); border: 2px solid var(--c-wait); }
+.stp-row.done .stp-badge { background: var(--c-done); border-color: var(--c-done); color: #fff; }
+.stp-row.over .stp-badge { background: var(--c-over); border-color: var(--c-over); color: #fff; }
+.stp-row.run.pea .stp-badge { border-color: var(--c-pea); color: var(--c-pea); box-shadow: 0 0 0 4px rgba(37, 125, 224, .14); }
+.stp-row.run.customer .stp-badge { border-color: var(--c-customer); color: var(--c-customer); box-shadow: 0 0 0 4px rgba(244, 114, 48, .14); }
+.stp-row.over.run .stp-badge { background: #fff; color: var(--c-over); box-shadow: 0 0 0 4px rgba(220, 60, 61, .14); }
+
+.stp-name { align-items: flex-start; }
+.stp-name b { font-size: 14.5px; font-weight: 600; line-height: 1.4; color: var(--ink); }
+.stp-name .tl-next { margin-top: 2px; }
+.stp-unit { font-size: 12.5px; color: var(--text-3); }
+.stp-note { font-size: 12px; color: var(--text-2); padding-left: 8px; border-left: 2px dashed var(--axis); }
+.stp-fee { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 12.5px; color: var(--text-2); }
+.stp-fee .fee-in input { width: 140px; min-height: 34px; padding: 4px 10px; }
+.stp-sla { font-size: 12.5px; color: var(--text-2); align-items: flex-start; }
+.stp-sla b { font-size: 18px; line-height: 1.1; color: var(--brand); font-variant-numeric: tabular-nums; }
+.stp-date input { width: 100%; min-height: 38px; padding: 5px 10px; }
+.stp-date small, .stp-exc small { font-size: 12px; color: var(--text-3); }
+.stp-row.now .stp-date input:not(:disabled) { border-color: var(--brand-400); box-shadow: 0 0 0 3px rgba(91, 42, 134, .1); background: #fff; }
+.stp-used { align-items: flex-start; }
+.stp-days { font-size: 13px; color: var(--text-2); }
+.stp-days b { font-size: 18px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.stp-row.over .stp-days b { color: var(--critical-text); }
+.stp-muted { font-size: 12.5px; color: var(--text-3); }
+.stp-exc { flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; }
+.stp-exc input { width: 56px; min-height: 36px; padding: 4px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.stp-issue textarea { width: 100%; min-height: 38px; padding: 7px 10px; font-size: 13.5px; line-height: 1.45; resize: vertical; overflow: hidden; }
+.stp-issue textarea:not(:placeholder-shown) { border-color: #f0c9a8; background: #fffaf5; }
+.stp-issue > span { font-size: 13px; color: var(--text-2); }
+.stp input:disabled, .stp textarea:disabled { background: transparent; border-style: dashed; }
+
+/* คำอธิบายแถบสี */
+.stp-key { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 12px; padding: 0; font-size: 12.5px; color: var(--text-2); }
+.stp-key li { display: inline-flex; align-items: center; gap: 7px; }
+.stp-key li::before { content: ""; width: 14px; height: 10px; border-radius: 3px; background: var(--k); }
+.stp-key .k-done { --k: #00a884; } .stp-key .k-over { --k: #dc3c3d; } .stp-key .k-pea { --k: #257de0; } .stp-key .k-customer { --k: #f47230; } .stp-key .k-wait { --k: #d9d4e2; }
+
+/* ข้อมูลโครงการ (ใต้ตาราง): ฟอร์ม 3 คอลัมน์ + กล่องค่าใช้จ่ายด้านขวา */
+.pd-info { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr); column-gap: 40px; align-items: start; }
+.pd-info .pd-sec-head { grid-column: 1 / -1; }
+.pd-info .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 16px; }
+.pd-info .field-row { display: contents; }
+.pd-info .pd-fees { margin-top: 0; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
+
+@media (max-width: 1100px) {
+  .stp-head, .stp-row { grid-template-columns: 52px minmax(200px, 1.5fr) 80px 166px 150px 84px minmax(150px, 1fr); }
+}
+@media (max-width: 980px) {
+  .stp-head { display: none; }
+  .stp-row { grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "no name name" "no date used" "no sla exc" "no issue issue"; padding: 6px 4px 8px 0; }
+  .stp-no { grid-area: no; justify-content: flex-start; padding-top: 16px; }
+  .stp-name { grid-area: name; } .stp-date { grid-area: date; } .stp-used { grid-area: used; }
+  .stp-sla { grid-area: sla; } .stp-exc { grid-area: exc; } .stp-issue { grid-area: issue; }
+  .stp-c { border-left: none; padding: 6px 10px; }
+  .stp-c[data-th]::before { content: attr(data-th); font-size: 11.5px; font-weight: 600; color: var(--text-3); }
+  .stp-exc { flex-wrap: wrap; }
+  .stp-exc::before { flex-basis: 100%; }
+  .pd-info { grid-template-columns: minmax(0, 1fr); row-gap: 20px; }
+  .pd-info .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .stp-row { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 1fr); }
+  .stp-no { padding-left: 10px; }
+  .stp-c { padding: 5px 8px; }
+  .pd-info .form-grid { grid-template-columns: minmax(0, 1fr); }
 }

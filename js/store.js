@@ -7,6 +7,7 @@ FP.store = (function () {
   const KEY = FP.STORAGE_KEY;
   const SESSION_KEY = FP.STORAGE_KEY + '.session';
   let db = null;
+  const SCHEMA = 7;   // รุ่นโครงสร้างข้อมูล (7 = กระบวนงาน 10 ขั้น + SLA + วันยกเว้น + ปัญหา/อุปสรรครายขั้น)
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
@@ -35,9 +36,9 @@ FP.store = (function () {
   }
   function freshDb() {
     const settings = clone(FP.DEFAULT_SETTINGS);
-    // ถ้าเชื่อม Google Sheets ไว้ในไฟล์ connection.js ให้เริ่มโดยไม่มีข้อมูลตัวอย่าง (ข้อมูลจริงจะดึงมาจากชีต)
+    // ถ้าเชื่อม Google Sheets ไว้ในไฟล์ env.local.js ให้เริ่มโดยไม่มีข้อมูลตัวอย่าง (ข้อมูลจริงจะดึงมาจากชีต)
     const connected = !!(FP.CONNECTION && FP.CONNECTION.gsheetUrl);
-    return { settings, projects: connected ? [] : FP.sampleProjects(), users: defaultUsers(settings), deleted: [] };
+    return { schema: SCHEMA, settings, projects: connected ? [] : FP.sampleProjects(), users: defaultUsers(settings), deleted: [] };
   }
 
   function load() {
@@ -66,7 +67,40 @@ FP.store = (function () {
     if ('role' in db) { delete db.role; changed = true; }
     // v4: เอา SLA ออกจากระบบ
     ['sla', 'slaIsPlaceholder', 'warnRatio'].forEach(k => { if (k in db.settings) { delete db.settings[k]; changed = true; } });
-    // v5: ยกเลิกขั้นตอน "กฟส. เริ่มสำรวจออกแบบประมาณการ" (m4)
+    // v7: ปรับเป็นกระบวนงาน 10 ขั้นตามเอกสาร 2.2 (ต้องทำก่อนลบ key ที่ยกเลิกด้านล่าง)
+    if ((db.schema || 0) < 7) {
+      const fresh = FP.sampleProjects();
+      const now = new Date().toISOString();
+      db.projects = db.projects.map(p => {
+        const s = FP.isSampleId(p.id) && fresh.find(x => x.id === p.id);
+        if (s) return s;                                   // ข้อมูลตัวอย่าง: สร้างใหม่ตามขั้นตอนใหม่
+        const d = p.dates = p.dates || {};
+        p.notes = p.notes || {}; p.except = p.except || {};
+        if (d.m7 && !d.m11) d.m11 = d.m7;                  // ส่งแฟ้ม ผกส./เริ่มก่อสร้าง → รับชำระเงิน/วางประกัน (ใกล้เคียงที่สุด)
+        if (d.m9 && !d.m12) d.m12 = d.m9;                  // ติดตั้งมิเตอร์ (เดิม) → ตรวจสอบมาตรฐาน
+        if (d.m10) { d.m12 = d.m12 || d.m10; d.m13 = d.m13 || d.m10; }
+        delete d.m7; delete d.m9;
+        // เติมขั้นที่ว่างแต่มีขั้นหลังกรอกแล้ว ด้วยวันที่ของขั้นถัดไป เพื่อให้ลำดับต่อเนื่อง
+        let next = null;
+        for (let i = FP.MILESTONES.length - 1; i >= 0; i--) {
+          const k = FP.MILESTONES[i].key;
+          if (d[k]) next = d[k]; else if (next) d[k] = next;
+        }
+        if (p.issue) {                                     // ปัญหา/อุปสรรคเดิม (ทั้งโครงการ) → ขั้นที่กำลังดำเนินการ
+          const st = FP.calc.state(p, db.settings);
+          const k = st.running ? st.running.seg.to.key : FP.MILESTONES[Math.max(0, st.li)].key;
+          p.notes[k] = p.notes[k] ? p.notes[k] + ' / ' + p.issue : p.issue;
+        }
+        delete p.issue;
+        p.updatedAt = now;                                 // ให้ซิงก์ส่งรูปแบบใหม่ขึ้น Google Sheets
+        p.updatedBy = 'ระบบ (ปรับเป็นกระบวนงาน 10 ขั้น)';
+        return p;
+      });
+      db.settings.dayMode = 'working';                     // SLA เป็นวันทำการ
+      db.schema = 7; changed = true;
+    }
+    db.projects.forEach(p => { if (!p.notes) { p.notes = {}; changed = true; } if (!p.except) { p.except = {}; changed = true; } });
+    // v5: ยกเลิกขั้นตอน "กฟส. เริ่มสำรวจออกแบบประมาณการ" (m4) และ m7, m9 (v7)
     db.projects.forEach(p => FP.REMOVED_MILESTONES.forEach(k => { if (p.dates && k in p.dates) { delete p.dates[k]; changed = true; } }));
     // v6: เชื่อมต่อ Google Sheets และรายการโครงการที่ถูกลบ (สำหรับซิงก์)
     if (!db.settings.gsheet) { db.settings.gsheet = { url: '', key: '', auto: false, lastSync: '' }; changed = true; }
@@ -144,12 +178,13 @@ FP.store = (function () {
     saveSettings(s) { db.settings = s; save(); },
 
     // ---------- สำรอง/นำเข้า ----------
-    exportJSON() { return JSON.stringify({ settings: db.settings, projects: db.projects, users: db.users }, null, 2); },
+    exportJSON() { return JSON.stringify({ schema: db.schema, settings: db.settings, projects: db.projects, users: db.users }, null, 2); },
     importJSON(text) {
       const d = JSON.parse(text);
       if (!d || !d.settings || !Array.isArray(d.projects)) throw new Error('รูปแบบไฟล์ไม่ถูกต้อง');
       db.settings = Object.assign(clone(FP.DEFAULT_SETTINGS), d.settings);
       db.projects = d.projects;
+      db.schema = d.schema || 0;
       if (Array.isArray(d.users) && d.users.length) db.users = d.users;
       migrate();
       save();

@@ -6,7 +6,11 @@ window.FP = window.FP || {};
 FP.io = (function () {
   const COLS = FP.PROJECT_COLUMNS;
   const ID_HEADER = COLS[0].header;
-  const get = (p, key) => key.startsWith('dates.') ? ((p.dates || {})[key.slice(6)] || '') : p[key];
+  // key แบบซ้อน: "dates.m1", "notes.m1", "except.m2" → p.dates.m1 ฯลฯ
+  const NESTED = ['dates', 'notes', 'except'];
+  const split = key => { const i = key.indexOf('.'); return i > 0 && NESTED.includes(key.slice(0, i)) ? [key.slice(0, i), key.slice(i + 1)] : null; };
+  const get = (p, key) => { const s = split(key); if (!s) return p[key]; const v = (p[s[0]] || {})[s[1]]; return v === null || v === undefined ? '' : v; };
+  const put = (p, key, v) => { const s = split(key); if (!s) { p[key] = v; return; } p[s[0]] = p[s[0]] || {}; if (v === '' || v === null || v === undefined) delete p[s[0]][s[1]]; else p[s[0]][s[1]] = v; };
 
   function iso(y, m, d) {
     if (y > 2400) y -= 543;                       // ปี พ.ศ. → ค.ศ.
@@ -47,7 +51,7 @@ FP.io = (function () {
     const out = [];
     rows.forEach((r, n) => {
       if (!r || !r.some(c => c !== '' && c !== null && c !== undefined)) return;
-      const p = { dates: {} }, errors = [], present = new Set();
+      const p = { dates: {}, notes: {}, except: {} }, errors = [], present = new Set();
       COLS.forEach(c => {
         if (!(c.key in idx)) return;
         present.add(c.key);
@@ -55,12 +59,12 @@ FP.io = (function () {
         if (c.type === 'date') {
           const d = normDate(raw);
           if (d === null) errors.push(`${c.header}: อ่านวันที่ "${raw}" ไม่ได้`);
-          else if (d) p.dates[c.key.slice(6)] = d;
+          else put(p, c.key, d);
         } else if (c.type === 'number') {
           const v = normNumber(raw);
-          if (v === null) errors.push(`${c.header}: "${raw}" ไม่ใช่ตัวเลข`); else p[c.key] = v;
+          if (v === null) errors.push(`${c.header}: "${raw}" ไม่ใช่ตัวเลข`); else put(p, c.key, v);
         } else {
-          p[c.key] = raw === null || raw === undefined ? '' : String(raw).trim();
+          put(p, c.key, raw === null || raw === undefined ? '' : String(raw).trim());
         }
       });
       out.push({ rowNo: n + 2, project: p, present, errors });
@@ -68,7 +72,7 @@ FP.io = (function () {
     return out;
   }
 
-  return { COLS, ID_HEADER, normDate, normNumber, projectToRow, headers, rowsToProjects, get };
+  return { COLS, ID_HEADER, normDate, normNumber, projectToRow, headers, rowsToProjects, get, put, split };
 })();
 
 // ---------- Excel ----------
@@ -83,18 +87,20 @@ FP.excel = (function () {
     const cols = FP.io.COLS;
     const unit = FP.store.settings.dayMode === 'working' ? 'วันทำการ' : 'วัน';
     const calcHead = ['(คำนวณ) ขั้นตอนปัจจุบัน', '(คำนวณ) สถานะ', `(คำนวณ) เวลารวม (${unit})`, `(คำนวณ) เวลา กฟส. (${unit})`, `(คำนวณ) เวลารอลูกค้า (${unit})`]
-      .concat(SEGS.map(s => `(คำนวณ) ${s.label} (${unit})`));
+      .concat(SEGS.map(s => `(คำนวณ) ${s.label} (${unit})`))
+      .concat(['(คำนวณ) ขั้นที่เกิน SLA', '(คำนวณ) รวมวันที่เกิน SLA (วันทำการ)']);
     const aoa = [cols.map(c => c.header).concat(opts.template ? [] : calcHead)];
     rows.forEach(({ p, s }) => {
       const line = cols.map(c => {
         const v = FP.io.get(p, c.key);
         if (c.type === 'date') return v ? { t: 'n', v: serial(v), z: 'dd/mm/yyyy' } : '';
-        if (c.type === 'number') return v === '' || v === null || v === undefined ? '' : { t: 'n', v: Number(v), z: c.key === 'loadKVA' ? '#,##0' : '#,##0.00' };
+        if (c.type === 'number') return v === '' || v === null || v === undefined ? '' : { t: 'n', v: Number(v), z: c.key === 'loadKVA' || c.key.startsWith('except.') ? '#,##0' : '#,##0.00' };
         return v === null || v === undefined ? '' : String(v);
       });
       if (!opts.template) {
         const st = { pea: 'รอ กฟส. ดำเนินการ', customer: 'รอลูกค้า', done: 'จ่ายไฟแล้ว', empty: 'ยังไม่บันทึก' }[s.overall];
-        line.push(s.stepLabel, st, s.totalDays, s.peaDays, s.customerDays, ...s.segs.map(x => x.days === null ? '' : x.days));
+        line.push(s.stepLabel, st, s.totalDays, s.peaDays, s.customerDays, ...s.segs.map(x => x.days === null ? '' : x.days),
+          s.slaOver.map(x => `ขั้น ${x.seg.index + 2} (+${x.over})`).join(', '), s.slaOverDays);
       }
       aoa.push(line);
     });
@@ -110,12 +116,13 @@ FP.excel = (function () {
       ['2. ห้ามแก้คอลัมน์ "รหัสระบบ (ห้ามแก้)" — แถวใหม่ให้เว้นว่างไว้ ระบบจะสร้างให้'],
       ['3. ระบบจับคู่โครงการเดิมด้วย "รหัสระบบ" หรือ "เลขที่คำร้อง"'],
       ['4. วันที่กรอกได้ทั้งแบบวันที่ของ Excel, วว/ดด/ปปปป (ค.ศ. หรือ พ.ศ.) หรือ ปปปป-ดด-วว'],
-      ['5. วันที่ต้องเรียงตามลำดับขั้นตอน และห้ามข้ามขั้น'],
+      ['5. วันที่ต้องเรียงตามลำดับขั้นตอน ห้ามข้ามขั้น และห้ามย้อนหลังวันที่ของขั้นก่อนหน้า'],
+      ['   "วันยกเว้น SLA" = จำนวนวันทำการที่ไม่นับใน SLA ของขั้นนั้น (เช่น รอหน่วยงานภายนอก) ใส่คู่กับ "ปัญหา/อุปสรรค"'],
       ['6. คอลัมน์ที่ขึ้นต้นด้วย "(คำนวณ)" เป็นค่าที่ระบบคำนวณให้ ไม่ถูกนำเข้า'],
       ['7. ผู้ใช้ กฟส. นำเข้าได้เฉพาะโครงการของ กฟส. ตัวเอง'],
       [''],
       ['ขั้นตอนทั้งหมด'],
-      ...MS.map((m, i) => [`${i + 1}. ${m.label}`]),
+      ...MS.map((m, i) => [`${i + 1}. ${m.label} (${m.unit})${m.sla ? ` SLA ${m.sla} วันทำการ` : ''}`]),
       [''],
       [`ส่งออกเมื่อ ${new Date().toLocaleString('th-TH')}`],
     ];
@@ -156,15 +163,11 @@ FP.importRows = function (parsed, user, source) {
     const existing = (incoming.id && store.getProject(incoming.id)) ||
       store.projects.find(p => incoming.requestNo && p.requestNo === incoming.requestNo) || null;
     if (existing && seen.has(existing.id)) { res.skipped.push({ rowNo, label, reason: 'ซ้ำกับแถวก่อนหน้าในไฟล์' }); return; }
-    const merged = existing ? JSON.parse(JSON.stringify(existing)) : { id: null, dates: {}, sector: FP.SECTORS[0], voltage: '22' };
+    const merged = existing ? JSON.parse(JSON.stringify(existing)) : { id: null, dates: {}, notes: {}, except: {}, sector: FP.SECTORS[0], voltage: '22' };
     present.forEach(k => {
       if (k === 'id' || k === 'updatedAt' || k === 'updatedBy') return;
-      if (k.startsWith('dates.')) return;
-      merged[k] = incoming[k];
+      FP.io.put(merged, k, FP.io.get(incoming, k));   // ช่องที่มีในไฟล์: ว่าง = ลบค่าเดิม
     });
-    if ([...present].some(k => k.startsWith('dates.'))) {
-      FP.MILESTONES.forEach(m => { if (present.has('dates.' + m.key)) { if (incoming.dates[m.key]) merged.dates[m.key] = incoming.dates[m.key]; else delete merged.dates[m.key]; } });
-    }
     if (!central) {
       if (!merged.office) merged.office = user.role;
       if (merged.office !== user.role || (existing && existing.office !== user.role)) {
@@ -239,7 +242,7 @@ FP.gsheet = (function () {
       remoteById.set(rp.id, rp);
       const local = store.getProject(rp.id);
       if (!local || (rp.updatedAt || '') > (local.updatedAt || '')) {
-        const merged = Object.assign({}, local || {}, rp, { dates: rp.dates || {} });
+        const merged = Object.assign({}, local || {}, rp, { dates: rp.dates || {}, notes: rp.notes || {}, except: rp.except || {} });
         store.putRaw(merged); pulled++;
       }
     });
