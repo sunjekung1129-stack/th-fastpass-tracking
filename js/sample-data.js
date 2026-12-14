@@ -4,6 +4,11 @@ window.FP = window.FP || {};
 
 FP.isSampleId = id => /^sample\d+$/.test(String(id || ''));
 
+// พิกัดสมมติ [ละติจูด, ลองจิจูด] ใกล้นิคมอุตสาหกรรมในพื้นที่ของ กฟส. แต่ละแห่ง (ลำดับเดียวกับข้อมูลตัวอย่าง 001–012)
+// ใช้ทั้งข้อมูลตัวอย่างในเครื่อง (sample001…) และโครงการเดโมใน Google Sheet (demo001…)
+FP.SAMPLE_COORDS = [[12.9852, 101.1847], [13.2915, 101.0705], [13.1208, 100.9716], [13.4722, 100.9991], [12.7930, 101.3082], [12.9551, 101.1203],
+  [14.2405, 100.6118], [13.3326, 101.1282], [13.0734, 100.9352], [13.5281, 100.9517], [12.7408, 101.2716], [14.2789, 100.5843]];
+
 FP.sampleProjects = function () {
   const { addDays, todayISO } = FP.calc;
   const today = todayISO();
@@ -34,13 +39,13 @@ FP.sampleProjects = function () {
     const num = String(n + 1).padStart(3, '0');
     return {
       id: 'sample' + num,
-      requestNo: 'REQ-69-' + num,
+      requestNo: '126900000' + num,   // เลขที่คำร้อง Y2 สมมติ (12 หลัก ขึ้นต้นด้วย 12)
       boiNo: 'FP-' + (2600 + n * 7),
       company, projectName,
       sector: FP.SECTORS[sector],
-      office, province: prov, voltage, loadKVA,
+      area: (FP.officeArea(office) || {}).code || '', office, province: prov, lat: FP.SAMPLE_COORDS[n][0], lng: FP.SAMPLE_COORDS[n][1], voltage, loadKVA,
       // ค่าใช้จ่ายสมมติ: มีค่าเมื่อขั้นที่แจ้งค่าใช้จ่ายมีวันที่แล้วเท่านั้น
-      surveyFee: dates.m2 ? 15000 + Math.round(loadKVA * 2.5) : '',
+      surveyFee: dates.m2 ? 5350 : '',   // อัตราคงที่
       constructionFee: dates.m5 ? Math.round(loadKVA * 420 / 1000) * 1000 : '',
       contact: '',
       dates, notes, except,

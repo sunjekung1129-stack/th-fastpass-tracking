@@ -98,9 +98,15 @@ FP.calc = (function () {
   function validate(p, today) {
     today = today || todayISO();
     const errors = [];
-    if (!p.requestNo || !p.requestNo.trim()) errors.push('กรุณากรอกเลขที่คำร้อง');
+    // เลขที่คำร้อง (คำร้อง Y2) กรอกในขั้นที่ 2 — บังคับเมื่อขั้นที่ 2 มีวันที่แล้ว
+    const reqMs = MS.find(m => m.reqNoLabel);
+    if (reqMs && p.dates && p.dates[reqMs.key] && !String(p.requestNo || '').trim())
+      errors.push(`กรุณากรอก${reqMs.reqNoLabel} ในขั้นที่ ${MS.indexOf(reqMs) + 1}`);
+    if (String(p.requestNo || '').trim() && !FP.Y2_PATTERN.test(FP.normReqNo(p.requestNo)))
+      errors.push(`เลขที่คำร้อง Y2 "${p.requestNo}" ไม่ถูกต้อง ต้องเป็นตัวเลข 12 หลัก ขึ้นต้นด้วย 12`);
     if (!p.company || !p.company.trim()) errors.push('กรุณากรอกชื่อลูกค้า/บริษัท');
-    if (!p.office) errors.push('กรุณาเลือก กฟส.');
+    if (!p.office) errors.push('กรุณาเลือก กฟข. และ กฟส. ที่รับคำร้อง');
+    else if (FP.isKnownOffice && !FP.isKnownOffice(p.office)) errors.push(`ไม่รู้จักหน่วยงาน "${p.office}" กรุณาเลือก กฟข. และ กฟส. ที่รับคำร้องใหม่`);
     if (!p.dates.m1) errors.push('กรุณากรอกวันที่ลูกค้ายื่นคำร้อง');
     let gap = false;
     for (let i = 0; i < MS.length; i++) {
@@ -119,7 +125,14 @@ FP.calc = (function () {
       if (!m.sla) { errors.push(`ขั้นที่ ${i + 1} ไม่มี SLA จึงไม่ต้องใส่วันยกเว้น`); return; }
       if (isNaN(v) || Number(v) < 0 || !Number.isInteger(Number(v))) errors.push(`วันยกเว้นของขั้นที่ ${i + 1} ต้องเป็นจำนวนเต็มไม่ติดลบ`);
     });
-    FP.FEE_MILESTONES.forEach(m => {
+    // พิกัด: ไม่บังคับ แต่ถ้าใส่ต้องครบทั้งสองค่าและอยู่ในประเทศไทย
+    const has = v => v !== '' && v !== null && v !== undefined;
+    if (has(p.lat) || has(p.lng)) {
+      const B = (FP.THMAP && FP.THMAP.bounds) || { lat0: 5.5, lat1: 20.5, lng0: 97.3, lng1: 105.7 };
+      if (!has(p.lat) || !has(p.lng) || isNaN(p.lat) || isNaN(p.lng)) errors.push('พิกัดต้องมีทั้งละติจูดและลองจิจูด เช่น 12.9852, 101.1847');
+      else if (p.lat < B.lat0 || p.lat > B.lat1 || p.lng < B.lng0 || p.lng > B.lng1) errors.push(`พิกัด ${p.lat}, ${p.lng} อยู่นอกประเทศไทย ตรวจสอบว่าใส่ละติจูดก่อนลองจิจูด`);
+    }
+    FP.FEE_MILESTONES.filter(m => m.feeFixed === undefined).forEach(m => {
       const v = p[m.feeField];
       if (v === '' || v === null || v === undefined) return;
       if (isNaN(v) || Number(v) < 0) errors.push(`${m.feeLabel} ต้องเป็นตัวเลขไม่ติดลบ`);

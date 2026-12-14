@@ -94,7 +94,7 @@ FP.excel = (function () {
       const line = cols.map(c => {
         const v = FP.io.get(p, c.key);
         if (c.type === 'date') return v ? { t: 'n', v: serial(v), z: 'dd/mm/yyyy' } : '';
-        if (c.type === 'number') return v === '' || v === null || v === undefined ? '' : { t: 'n', v: Number(v), z: c.key === 'loadKVA' || c.key.startsWith('except.') ? '#,##0' : '#,##0.00' };
+        if (c.type === 'number') return v === '' || v === null || v === undefined ? '' : { t: 'n', v: Number(v), z: c.key === 'loadKVA' || c.key.startsWith('except.') ? '#,##0' : c.key === 'lat' || c.key === 'lng' ? '0.000000' : '#,##0.00' };
         return v === null || v === undefined ? '' : String(v);
       });
       if (!opts.template) {
@@ -155,7 +155,6 @@ FP.importRows = function (parsed, user, source) {
   const { store, calc } = FP;
   const central = user.role === FP.CENTRAL_ROLE;
   const res = { added: 0, updated: 0, unchanged: 0, skipped: [] };
-  const offices = store.settings.offices.map(o => o.name);
   const seen = new Set();
   parsed.forEach(({ rowNo, project: incoming, present, errors }) => {
     const label = incoming.requestNo || `แถว ${rowNo}`;
@@ -174,8 +173,8 @@ FP.importRows = function (parsed, user, source) {
         res.skipped.push({ rowNo, label, reason: `เป็นโครงการของ ${merged.office || existing.office} (นำเข้าได้เฉพาะ ${user.role})` }); return;
       }
     }
-    if (!offices.includes(merged.office)) { res.skipped.push({ rowNo, label, reason: `ไม่รู้จัก กฟส. "${merged.office}"` }); return; }
-    if (!merged.province) merged.province = (store.settings.offices.find(o => o.name === merged.office) || {}).province || '';
+    if (!FP.isKnownOffice(merged.office)) { res.skipped.push({ rowNo, label, reason: `ไม่รู้จักหน่วยงาน "${merged.office}" (ต้องเป็นชื่อ กฟส./กฟจ. หรือรหัส กฟข. ตามรายชื่อของ กฟภ.)` }); return; }
+    if (!merged.province) merged.province = (store.settings.offices.find(o => o.name === merged.office) || {}).province || ((/^กฟจ\.(.+)$/.exec(merged.office) || [])[1]) || '';
     const errs = calc.validate(merged);
     if (errs.length) { res.skipped.push({ rowNo, label, reason: errs.join(' · ') }); return; }
     const strip = o => JSON.stringify(Object.assign({}, o, { updatedAt: '', updatedBy: '', createdAt: '' }));
@@ -232,9 +231,9 @@ FP.gsheet = (function () {
     const newIds = new Set();
     let pulled = 0, pushed = 0;
     parsed.forEach(({ project: rp }) => {
-      if (!rp.requestNo) return;
+      if (!rp.id && !rp.requestNo) return;              // แถวว่าง (ไม่มีทั้งรหัสระบบและเลขที่คำร้อง)
       if (!rp.id) {                                      // แถวที่เพิ่มเองใน Sheet: ใช้รหัสเดิมถ้าเลขที่คำร้องตรงกัน
-        const same = store.projects.find(p => p.requestNo === rp.requestNo);
+        const same = rp.requestNo && store.projects.find(p => p.requestNo === rp.requestNo);
         rp.id = same ? same.id : store.newId();
         newIds.add(rp.id);
       }

@@ -43,12 +43,27 @@
     download: s => svg('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>', s),
     sheet: s => svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>', s),
     logout: s => svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>', s),
+    edit: s => svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', s),
+    lock: s => svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', s),
     key: s => svg('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M17 6l3 3M15 8l2 2"/>', s),
   };
 
   store.load();
   let leaveGuard = null;   // ฟังก์ชันเตือนก่อนออกจากหน้าที่มีข้อมูลยังไม่บันทึก
-  const offices = () => store.settings.offices.map(o => o.name);
+  // หน่วยงานทั้งหมดของ กฟภ. (กฟจ./กฟส. 944 แห่ง จาก js/pea-offices.js)
+  const offices = () => Object.values(FP.PEA_OFFICES).flat();
+  // หน่วยงานที่มีโครงการอยู่ (ใช้ในตัวกรอง/ตาราง) เรียงตามเขตแล้วตามชื่อ
+  const AREA_ORDER = Object.fromEntries(FP.AREAS.map((a, i) => [a.code, i]));
+  const areaIdx = n => { const a = FP.officeArea(n); return a ? AREA_ORDER[a.code] : 99; };
+  const officesInUse = () => [...new Set(store.projects.map(p => p.office).filter(Boolean))]
+    .sort((a, b) => areaIdx(a) - areaIdx(b) || a.localeCompare(b, 'th'));
+  // ตัวเลือก กฟส. จัดกลุ่มตามเขต (optgroup)
+  const officeGroups = (list, cur) => {
+    const g = {};
+    list.forEach(n => { const a = FP.officeArea(n); (g[a ? a.code : 'อื่น ๆ'] = g[a ? a.code : 'อื่น ๆ'] || []).push(n); });
+    return Object.keys(g).sort((a, b) => (AREA_ORDER[a] ?? 99) - (AREA_ORDER[b] ?? 99)).map(k =>
+      `<optgroup label="${esc(k)}">${g[k].map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(FP.officeLabel(n))}</option>`).join('')}</optgroup>`).join('');
+  };
   const me = () => store.currentUser();
   const isCentral = () => { const u = me(); return !!u && u.role === FP.CENTRAL_ROLE; };
   const roleLabel = r => r === FP.CENTRAL_ROLE ? 'ส่วนกลาง' : r;
@@ -118,7 +133,7 @@
     if (!a) return;
     Object.assign(listFilter, { q: '', office: isCentral() ? dashOffice : '', status: '', step: '', sla: '' }, JSON.parse(a.dataset.filter));
   });
-  // เงาแถบบนเมื่อเลื่อนหน้า
+  // เมื่อเลื่อนหน้า: แถบหัวโครงการที่ติดด้านบนเปลี่ยนเป็นพื้นทึบ (จอแคบ: เงาแถบเมนู)
   window.addEventListener('scroll', () => {
     document.getElementById('topbar').classList.toggle('scrolled', scrollY > 4);
   }, { passive: true });
@@ -154,7 +169,7 @@
     return { root, close };
   }
 
-  // ---------- แถบบน ----------
+  // ---------- แถบเมนู (ด้านซ้าย / จอแคบอยู่ด้านบน) ----------
   const NAV = [
     { k: 'dashboard', t: 'ภาพรวม', icon: ICON.grid },
     { k: 'projects', t: 'รายการโครงการ', icon: ICON.list },
@@ -206,7 +221,8 @@
     if (!animate) pill.style.transition = 'none';
     pill.style.opacity = '1';
     pill.style.width = a.offsetWidth + 'px';
-    pill.style.transform = `translateX(${a.offsetLeft}px)`;
+    pill.style.height = a.offsetHeight + 'px';
+    pill.style.transform = `translate(${a.offsetLeft}px, ${a.offsetTop}px)`;   // แถบข้าง: เลื่อนขึ้นลง / จอเล็ก: เลื่อนซ้ายขวา
     if (!animate) { void pill.offsetWidth; pill.style.transition = ''; }
   }
   window.addEventListener('resize', () => placeNavPill(false));
@@ -355,9 +371,211 @@
   let dashOffice = '';
   const MAX_CHIPS = 6;
 
+  // ---------- แผนที่ประเทศไทย: ที่ตั้งโครงการ แยกตามเขตของ กฟภ. 12 เขต (หน้าภาพรวม) ----------
+  // พื้นแผนที่ระบายสีตามเขต (ภาคละโทนสี เขต 1–3 อ่อนไปเข้ม) มีชื่อเขตกำกับ เส้นขอบเขตเข้ม เส้นจังหวัดบาง
+  // หนึ่งจุด = หนึ่งโครงการ สีตามสถานะ ขอบแดง = ขั้นปัจจุบันเกิน SLA ข้างแผนที่เป็นรายชื่อแยกตามเขต
+  const MAP_STATUS = { pea: 'งานของ กฟส.', customer: 'รอลูกค้าชำระเงิน', done: 'จ่ายไฟแล้ว', empty: 'ยังไม่บันทึกวันที่' };
+  const AREA_TINT = {
+    north: ['#efe6f8', '#e4d6f3', '#d8c6ed'],
+    northeast: ['#fbf1d9', '#f6e5c0', '#f0d9a8'],
+    central: ['#e0f3ec', '#cfebe1', '#bde3d5'],
+    south: ['#e2ecf9', '#d1e0f5', '#bfd4f0'],
+  };
+  const areaTint = a => AREA_TINT[a.region][Number(a.code.slice(-1)) - 1];
+  let mapApply = null;
+  window.addEventListener('resize', () => { if (mapApply) mapApply(); });
+
+  // หาจังหวัดจากตำแหน่งบนแผนที่ (ray casting บนเส้นขอบที่ย่อแล้ว) ใช้กับโครงการที่มีพิกัด
+  let provRings = null;
+  function provinceAt(x, y) {
+    if (!provRings) provRings = FP.THMAP.provinces.map(pv => ({ th: pv.th,
+      rings: pv.d.split('Z').filter(Boolean).map(r => r.replace('M', '').split('L').map(pt => pt.trim().split(' ').map(Number))) }));
+    for (const pv of provRings) {
+      let inside = false;
+      for (const r of pv.rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const [xi, yi] = r[i], [xj, yj] = r[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+      }
+      if (inside) return pv.th;
+    }
+    return null;
+  }
+  // เขตของโครงการ: จาก กฟข. ของหน่วยงานที่รับคำร้องก่อน ถ้าไม่รู้จักหน่วยงานใช้ตำแหน่งพิกัด แล้วจึงใช้จังหวัดที่กรอก
+  function areaOfRow(r) {
+    const byPin = r.x !== undefined ? provinceAt(r.x, r.y) : null;
+    return FP.officeArea(r.p.office) || FP.areaOfProvince(byPin) || FP.areaOfProvince(r.p.province) || FP.areaOfProvince(officeProvince(r.p.office));
+  }
+
+  // เขตของผู้ใช้ กฟส. (จากรายชื่อหน่วยงานของ กฟภ.)
+  const officeArea = name => FP.officeArea(name) || FP.areaOfProvince(officeProvince(name));
+
+  function mapSection(rows) {
+    const M = FP.THMAP;
+    if (!M) return '';
+    // ผู้ใช้ กฟส. เห็นแผนที่เฉพาะเขตของตัวเอง ส่วนกลาง (admin) เห็นทั้งประเทศ
+    const myArea = isCentral() ? null : officeArea(me().role);
+    const u = unit();
+    const placed = rows.filter(r => hasLL(r.p)).map(r => {
+      const [x, y] = M.project(Number(r.p.lat), Number(r.p.lng));
+      return Object.assign({ x, y }, r);
+    });
+    placed.forEach(r => { r.area = areaOfRow(r); });
+    const missing = rows.filter(r => !hasLL(r.p));
+    const count = k => placed.filter(r => r.s.overall === k).length;
+    const isOver = r => !!(r.s.running && r.s.running.slaStatus === 'over');
+    const tipOf = r => `${r.p.company}\n${r.p.projectName ? r.p.projectName + '\n' : ''}${r.p.office}${r.p.province ? ' จ.' + r.p.province : ''}${r.area ? ' (' + r.area.code + ')' : ''}\n` +
+      (r.s.done ? 'จ่ายไฟแล้ว' : r.s.running ? `ขั้นที่ ${r.s.li + 2} ${r.s.running.seg.doing}\nอยู่ในขั้นนี้มาแล้ว ${fmtN(r.s.running.days)} ${u}${isOver(r) ? `\nเกิน SLA ${fmtN(r.s.running.over)} วัน` : ''}` : 'ยังไม่บันทึกวันที่');
+    // พื้นแผนที่: แต่ละเขตวาดสองชั้น (ชั้นเส้นขอบหนา แล้วชั้นสีพื้น) ทำให้เห็นเส้นแบ่งเขตชัด แต่เส้นจังหวัดในเขตเดียวกันบาง
+    const byProv = Object.fromEntries(M.provinces.map(pv => [pv.th, pv]));
+    const land = FP.AREAS.map(a => {
+      const ps = a.provinces.map(n => byProv[n]).filter(Boolean);
+      const tip = pv => `data-tip="${esc(`จ.${pv.th}\n${a.code}`)}"`;
+      return `<g class="mp-area" data-area="${esc(a.code)}" style="--af:${areaTint(a)}">
+        <g class="mp-edge">${ps.map(pv => `<path d="${pv.d}"/>`).join('')}</g>
+        <g class="mp-fill">${ps.map(pv => `<path class="mp-prov" data-prov="${esc(pv.th)}" ${tip(pv)} d="${pv.d}"/>`).join('')}</g>
+      </g>`;
+    }).join('') + `<g class="mp-mea">${FP.MEA_PROVINCES.map(n => byProv[n]).filter(Boolean).map(pv =>
+      `<path class="mp-prov" data-prov="${esc(pv.th)}" data-tip="${esc(`จ.${pv.th}\nพื้นที่ของการไฟฟ้านครหลวง (MEA)`)}" d="${pv.d}"/>`).join('')}</g>`;
+    // ชื่อเขตกลางพื้นที่ของเขต (ค่าเฉลี่ยจุดกลางของจังหวัดในเขต)
+    const areaLbls = FP.AREAS.map(a => {
+      const cs = a.provinces.map(n => byProv[n]).filter(Boolean).map(pv => pv.c);
+      const cx = cs.reduce((s, c) => s + c[0], 0) / cs.length, cy = cs.reduce((s, c) => s + c[1], 0) / cs.length;
+      return `<text class="mp-alb" data-x="${cx.toFixed(1)}" data-y="${cy.toFixed(1)}" x="${cx.toFixed(1)}" y="${cy.toFixed(1)}">${esc(a.code)}</text>`;
+    }).join('');
+    const hasProv = new Set(placed.map(r => r.p.province));
+    const provLbls = M.provinces.filter(pv => hasProv.has(pv.th)).map(pv =>
+      `<text class="mp-lbl" data-x="${pv.c[0]}" data-y="${pv.c[1]}" x="${pv.c[0]}" y="${pv.c[1]}">${esc(pv.th)}</text>`).join('');
+    // วาดโครงการที่จ่ายไฟแล้วก่อน ให้งานที่ยังค้างอยู่ด้านบน
+    const rank = { done: 0, empty: 1, customer: 2, pea: 3 };
+    const pins = placed.slice().sort((a, b) => rank[a.s.overall] - rank[b.s.overall] || a.y - b.y).map(r =>
+      `<a class="mp-pin ${r.s.overall} ${isOver(r) ? 'over' : ''}" href="#/project/${esc(r.p.id)}" data-id="${esc(r.p.id)}" data-tip="${esc(tipOf(r))}" aria-label="${esc(r.p.company)}">
+        <g data-x="${r.x.toFixed(1)}" data-y="${r.y.toFixed(1)}" transform="translate(${r.x.toFixed(1)} ${r.y.toFixed(1)})"><circle class="mp-halo" r="13"/><circle class="mp-dot" r="7"/></g></a>`).join('');
+    const legend = ['pea', 'customer', 'done'].map(k => `<li><i class="d-${k}"></i>${MAP_STATUS[k]}<b>${count(k)}</b></li>`).join('') +
+      (placed.some(isOver) ? `<li><i class="d-over"></i>ขั้นปัจจุบันเกิน SLA<b>${placed.filter(isOver).length}</b></li>` : '');
+    // รายชื่อแยกตามเขต: ครบทั้ง 12 เขต เรียงตามภาค
+    const areaCard = (a, list) => `<li class="${list.length ? '' : 'none'}" style="--af:${a ? areaTint(a) : '#ecebef'}">
+        <button type="button" class="mp-pv" ${a ? `data-zoomarea="${esc(a.code)}"` : 'disabled'} ${a ? `aria-label="ขยายแผนที่ไปที่ ${esc(a.code)}"` : ''}>
+          <i class="mp-sw" aria-hidden="true"></i><b>${a ? esc(a.code) : 'ไม่ทราบเขต'}</b><span>${list.length ? list.length + ' โครงการ' : 'ไม่มีโครงการ'}</span></button>
+        ${list.length ? `<ul>${list.map(r => `<li><a href="#/project/${esc(r.p.id)}" data-pin="${esc(r.p.id)}"><i class="d-${r.s.overall} ${isOver(r) ? 'over' : ''}"></i><span>${esc(r.p.company)}</span></a></li>`).join('')}</ul>` : ''}
+      </li>`;
+    let list = '';
+    if (myArea) list += `<li class="mp-region"><h4>${FP.REGION_LABEL[myArea.region]}</h4><ol>${areaCard(myArea, placed.filter(r => r.area === myArea))}</ol></li>`;
+    else Object.keys(FP.REGION_LABEL).forEach(rg => {
+      list += `<li class="mp-region"><h4>${FP.REGION_LABEL[rg]}</h4><ol>${FP.AREAS.filter(a => a.region === rg).map(a => areaCard(a, placed.filter(r => r.area === a))).join('')}</ol></li>`;
+    });
+    const noArea = placed.filter(r => !r.area);
+    if (noArea.length) list += `<li class="mp-region"><h4>นอกพื้นที่ 12 เขต</h4><ol>${areaCard(null, noArea)}</ol></li>`;
+    const miss = missing.length ? `<p class="mp-missing">ยังไม่ระบุพิกัด ${missing.length} โครงการ: ${missing.slice(0, 5).map(r => `<a href="#/project/${esc(r.p.id)}">${esc(r.p.company)}</a>`).join(', ')}${missing.length > 5 ? ` และอีก ${missing.length - 5} โครงการ` : ''} เปิดโครงการแล้วใส่พิกัดในส่วนข้อมูลโครงการ</p>` : '';
+    return `<section class="sheet dash-map" aria-labelledby="mapTitle">
+      <div class="sec-head"><h2 id="mapTitle">${myArea ? `ที่ตั้งโครงการในเขต ${esc(myArea.code)}` : 'ที่ตั้งโครงการ แยกตามเขตของ กฟภ.'}</h2><p>หนึ่งจุดคือหนึ่งโครงการ สีจุดบอกสถานะ ชี้ที่จุดเพื่อดูรายละเอียด คลิกจุดเพื่อเปิดโครงการ${myArea ? '' : ' สีพื้นบอกเขต คลิกพื้นที่หรือชื่อเขตเพื่อขยาย'}</p></div>
+      <ul class="mp-key" aria-label="คำอธิบายสีของจุด">${legend}</ul>
+      <div class="mp">
+        <div class="mp-map">
+          <div class="mp-zoom" role="group" aria-label="มุมมองแผนที่">
+            ${myArea ? `<button type="button" data-zoom="mine" aria-pressed="true">เขต ${esc(myArea.code)}</button>` : '<button type="button" data-zoom="all" aria-pressed="true">ทั้งประเทศ</button>'}
+            <button type="button" data-zoom="fit" aria-pressed="false" ${placed.length ? '' : 'disabled'}>ขยายพื้นที่ที่มีโครงการ</button>
+          </div>
+          <svg class="mp-svg" ${myArea ? `data-myarea="${esc(myArea.code)}"` : ''} viewBox="0 0 ${M.w} ${M.h}" role="img" aria-label="แผนที่ประเทศไทยแบ่งตามเขตของ กฟภ. แสดงที่ตั้ง ${placed.length} โครงการ">
+            <g class="mp-land">${land}</g><g class="mp-lbls">${areaLbls}${provLbls}</g><g class="mp-pins">${pins}</g>
+          </svg>
+          <p class="mp-credit">พื้นสีเทา: กรุงเทพฯ นนทบุรี สมุทรปราการ เป็นพื้นที่ของการไฟฟ้านครหลวง · ขอบเขตจังหวัด © OpenStreetMap contributors (ODbL) ผ่าน geoBoundaries</p>
+        </div>
+        <div class="mp-side">
+          <h3>${myArea ? 'โครงการในเขตของคุณ' : 'แยกตามเขต <small>คลิกชื่อเขตเพื่อขยายแผนที่</small>'}</h3>
+          <ol class="mp-list">${list}</ol>
+          ${miss}
+        </div>
+      </div>
+    </section>`;
+  }
+
+  function wireMap(root) {
+    const svg = root.querySelector('.mp-svg');
+    mapApply = null;
+    if (!svg) return;
+    const M = FP.THMAP, full = [0, 0, M.w, M.h];
+    const pins = [...svg.querySelectorAll('.mp-pin g')], lbls = [...svg.querySelectorAll('.mp-lbl, .mp-alb')];
+    const landG = svg.querySelector('.mp-land');
+    let cur = full.slice(), anim = 0;
+    // จุดและตัวหนังสือมีขนาดคงที่บนจอไม่ว่าจะขยายแผนที่เท่าไร
+    const apply = vb => {
+      svg.setAttribute('viewBox', vb.map(n => n.toFixed(2)).join(' '));
+      const k = vb[2] / (svg.getBoundingClientRect().width || M.w);
+      pins.forEach(g => g.setAttribute('transform', `translate(${g.dataset.x} ${g.dataset.y}) scale(${k.toFixed(4)})`));
+      lbls.forEach(t => {
+        const area = t.classList.contains('mp-alb');
+        t.setAttribute('font-size', ((area ? 13 : 12) * k).toFixed(2));
+        t.setAttribute('y', (Number(t.dataset.y) + (area ? 4.5 : -15) * k).toFixed(1));
+      });
+    };
+    mapApply = () => apply(cur);
+    const fitTo = (b, pad, minSide) => {   // b = [x0, y0, x1, y1] → viewBox สัดส่วนเดียวกับแผนที่เต็ม
+      let w = Math.max(b[2] - b[0], minSide) + pad * 2, h = Math.max(b[3] - b[1], minSide) + pad * 2;
+      const ar = M.w / M.h;
+      if (w / h > ar) h = w / ar; else w = h * ar;
+      return [(b[0] + b[2]) / 2 - w / 2, (b[1] + b[3]) / 2 - h / 2, w, h];
+    };
+    const go = target => {
+      cancelAnimationFrame(anim);
+      svg.classList.toggle('zoomed', target[2] < M.w * 0.8);
+      if (reduceMotion) { cur = target; apply(cur); return; }
+      const from = cur.slice(), t0 = performance.now(), dur = 750;
+      const step = t => {
+        const q = Math.min(1, (t - t0) / dur), e = q < .5 ? 4 * q * q * q : 1 - Math.pow(-2 * q + 2, 3) / 2;
+        cur = from.map((v, i) => v + (target[i] - v) * e); apply(cur);
+        if (q < 1) anim = requestAnimationFrame(step);
+      };
+      anim = requestAnimationFrame(step);
+    };
+    const bboxOf = gs => gs.length ? [Math.min(...gs.map(g => +g.dataset.x)), Math.min(...gs.map(g => +g.dataset.y)), Math.max(...gs.map(g => +g.dataset.x)), Math.max(...gs.map(g => +g.dataset.y))] : null;
+    const press = k => root.querySelectorAll('[data-zoom]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.zoom === k)));
+    // เลือกเขต: เขตอื่นจางลง และปุ่มเขตในรายการถูกไฮไลต์
+    const selArea = code => {
+      svg.querySelectorAll('.mp-area').forEach(g => g.classList.toggle('sel', g.dataset.area === code));
+      landG.classList.toggle('has-sel', !!code);
+      root.querySelectorAll('[data-zoomarea]').forEach(b => b.closest('li').classList.toggle('sel', b.dataset.zoomarea === code));
+    };
+    const zoomArea = code => {
+      const g = [...svg.querySelectorAll('.mp-area')].find(x => x.dataset.area === code);
+      if (!g) return;
+      const bb = g.querySelector('.mp-fill').getBBox();
+      press(''); selArea(code); go(fitTo([bb.x, bb.y, bb.x + bb.width, bb.y + bb.height], 14, 60));
+      return true;
+    };
+    const mine = svg.dataset.myarea || null;
+    const allBtn = root.querySelector('[data-zoom="all"]'), mineBtn = root.querySelector('[data-zoom="mine"]');
+    if (allBtn) allBtn.addEventListener('click', () => { press('all'); selArea(null); go(full); });
+    if (mineBtn) mineBtn.addEventListener('click', () => { zoomArea(mine); press('mine'); });
+    root.querySelector('[data-zoom="fit"]').addEventListener('click', () => { const b = bboxOf(pins); if (!b) return; press('fit'); selArea(mine); go(fitTo(b, 28, 70)); });
+    root.querySelectorAll('[data-zoomarea]').forEach(btn => btn.addEventListener('click', () => zoomArea(btn.dataset.zoomarea)));
+    svg.querySelectorAll('.mp-area .mp-prov').forEach(p => p.addEventListener('click', () => {
+      const code = p.closest('.mp-area').dataset.area;
+      if (mine && code !== mine) return;          // กฟส. ขยายได้เฉพาะเขตของตัวเอง
+      zoomArea(code); if (mine) press('mine');
+    }));
+    // ชี้ชื่อในรายการ ↔ จุดบนแผนที่ สว่างพร้อมกัน
+    const hl = (id, on, raise) => {
+      svg.querySelectorAll('.mp-pin').forEach(a => { if (a.dataset.id === id) { a.classList.toggle('hl', on); if (on && raise) a.parentNode.appendChild(a); } });
+      root.querySelectorAll('[data-pin]').forEach(a => { if (a.dataset.pin === id) a.classList.toggle('hl', on); });
+    };
+    root.querySelectorAll('[data-pin]').forEach(a => {
+      a.addEventListener('mouseenter', () => hl(a.dataset.pin, true, true)); a.addEventListener('mouseleave', () => hl(a.dataset.pin, false));
+      a.addEventListener('focus', () => hl(a.dataset.pin, true, true)); a.addEventListener('blur', () => hl(a.dataset.pin, false));
+    });
+    svg.querySelectorAll('.mp-pin').forEach(a => {
+      a.addEventListener('mouseenter', () => hl(a.dataset.id, true)); a.addEventListener('mouseleave', () => hl(a.dataset.id, false));
+    });
+    if (mine) {                                    // กฟส.: เปิดมาที่เขตของตัวเองทันที (ไม่ต้องเลื่อนจากทั้งประเทศ)
+      const g = [...svg.querySelectorAll('.mp-area')].find(x => x.dataset.area === mine);
+      if (g) { const bb = g.querySelector('.mp-fill').getBBox(); cur = fitTo([bb.x, bb.y, bb.x + bb.width, bb.y + bb.height], 14, 60); }
+      selArea(mine); svg.classList.add('zoomed'); press('mine');
+    }
+    apply(cur);
+  }
+
   function viewDashboard() {
     const st = store.settings, today = calc.todayISO(), central = isCentral();
-    if (dashOffice && !offices().includes(dashOffice)) dashOffice = '';
+    if (dashOffice && !officesInUse().includes(dashOffice)) dashOffice = '';
     let ps = visibleProjects();
     if (central && dashOffice) ps = ps.filter(p => p.office === dashOffice);
     const rows = ps.map(p => ({ p, s: calc.state(p, st, today) }));
@@ -408,8 +626,8 @@
           ${late.length ? `<a class="dq late" href="#/projects" ${filterAttr({ sla: 'over' })}><i aria-hidden="true"></i>ขั้นปัจจุบันเกิน SLA<b>${late.length}</b></a>` : ''}
         </nav>` : '<span></span>'}
         <div class="dash-tools">
-          ${central ? `<select id="dashOffice" aria-label="เลือก กฟส. ที่จะดู"><option value="">ทุก กฟส.</option>${offices().map(o => `<option ${o === dashOffice ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : ''}
-          <a class="btn primary" href="#/project/new">${ICON.plus(16)} เพิ่มโครงการ</a>
+          ${central ? `<select id="dashOffice" aria-label="เลือก กฟส. ที่จะดู"><option value="">ทุก กฟส.</option>${officeGroups(officesInUse(), dashOffice)}</select>` : ''}
+          <button type="button" class="btn primary" data-new-project>${ICON.plus(16)} เพิ่มโครงการ</button>
         </div>
       </div>
     </header>`;
@@ -499,18 +717,19 @@
     let byOffice = '';
     if (central && !dashOffice) {
       const all = store.projects.map(p => ({ p, s: calc.state(p, st, today) }));
-      const maxN = Math.max(1, ...offices().map(o => all.filter(r => r.p.office === o).length));
+      const used = officesInUse();   // แสดงเฉพาะหน่วยงานที่มีโครงการ (ไม่ใช่ทั้ง 944 แห่ง)
+      const maxN = Math.max(1, ...used.map(o => all.filter(r => r.p.office === o).length));
       byOffice = `<section class="dash-sec dash-wide">
         <div class="sec-head"><h2>แยกตาม กฟส.</h2><p>คลิกแถวเพื่อดูโครงการของ กฟส. นั้น เวลาเฉลี่ยคิดจากโครงการที่จ่ายไฟแล้ว</p></div>
         <div class="table-wrap"><table class="t office-t"><thead><tr>
-          <th>กฟส.</th><th>โครงการตามสถานะ</th><th class="num">รอ กฟส.</th><th class="num">รอลูกค้า</th><th class="num">จ่ายไฟแล้ว</th>
+          <th>กฟข.</th><th>กฟส.</th><th>โครงการตามสถานะ</th><th class="num">รอ กฟส.</th><th class="num">รอลูกค้า</th><th class="num">จ่ายไฟแล้ว</th>
           <th class="num">เวลาเฉลี่ยของ กฟส.</th><th class="num">เวลาเฉลี่ยรวม</th>
-        </tr></thead><tbody>${offices().map(o => {
+        </tr></thead><tbody>${used.map(o => {
           const rs = all.filter(r => r.p.office === o), d = rs.filter(r => r.s.done);
           const n = k => rs.filter(r => r.s.overall === k).length;
           const w = k => (n(k) / maxN * 100).toFixed(1) + '%';
           return `<tr class="click" data-office="${esc(o)}">
-            <td class="cell-main">${esc(o)}</td>
+            <td>${esc((FP.officeArea(o) || {}).code || '–')}</td><td class="cell-main">${esc(FP.officeLabel(o))}</td>
             <td><span class="ob" aria-label="${rs.length} โครงการ"><i class="pea" style="width:${w('pea')}"></i><i class="customer" style="width:${w('customer')}"></i><i class="done" style="width:${w('done')}"></i></span></td>
             <td class="num">${n('pea')}</td><td class="num">${n('customer')}</td><td class="num">${d.length}</td>
             <td class="num">${d.length ? fmtN(avg(d.map(r => r.s.peaDays)), 1) + ' ' + u : '–'}</td>
@@ -519,10 +738,11 @@
       </section>`;
     }
 
-    main.innerHTML = `<div class="dash">${head}${diagram}
+    main.innerHTML = `<div class="dash">${head}${rows.length ? mapSection(rows) : ''}${diagram}
       <div class="dash-grid">${longest}${journey}</div>${byOffice}</div>`;
 
     countUp(main);
+    wireMap(main);
     const sel = document.getElementById('dashOffice');
     if (sel) sel.addEventListener('change', () => { dashOffice = sel.value; viewDashboard(); sizeBand(); });
     main.querySelectorAll('tr[data-office]').forEach(tr => tr.addEventListener('click', () => {
@@ -545,14 +765,14 @@
           <label class="btn" data-tip="นำเข้าหรืออัปเดตโครงการจากไฟล์ Excel (.xlsx) หรือ CSV">${ICON.upload(16)} นำเข้า Excel
             <input type="file" id="xlsxIn" accept=".xlsx,.xls,.csv" hidden></label>
           <button class="btn" id="xlsxOut" data-tip="ส่งออกโครงการตามตัวกรองปัจจุบันเป็นไฟล์ .xlsx">${ICON.download(16)} ส่งออก Excel</button>
-          <a class="btn primary" href="#/project/new">${ICON.plus(16)} เพิ่มโครงการ</a>
+          <button type="button" class="btn primary" data-new-project>${ICON.plus(16)} เพิ่มโครงการ</button>
         </div>
       </div>
       <section class="sheet">
       <div class="pl-tabs" id="plTabs" role="group" aria-label="กรองตามสถานะ"></div>
       <div class="filters">
         <label class="search">${ICON.search(16)}<input type="search" id="fq" placeholder="ค้นหา เลขที่คำร้อง บริษัท หรือชื่อโครงการ" value="${esc(listFilter.q)}" aria-label="ค้นหา"></label>
-        ${central ? `<select id="foffice" aria-label="กฟส."><option value="">ทุก กฟส.</option>${offices().map(o => `<option ${o === listFilter.office ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : ''}
+        ${central ? `<select id="foffice" aria-label="กฟส."><option value="">ทุก กฟส.</option>${officeGroups(officesInUse(), listFilter.office)}</select>` : ''}
         <select id="fstep" aria-label="ขั้นตอน">
           <option value="">ทุกขั้นตอน</option>
           ${SEGS.map(s => `<option value="${s.index}" ${String(s.index) === listFilter.step ? 'selected' : ''}>ขั้นที่ ${s.index + 2} ${esc(s.doing)}</option>`).join('')}
@@ -570,14 +790,14 @@
     document.getElementById('fclear').addEventListener('click', () => { Object.assign(listFilter, { q: '', office: '', status: '', step: '', sla: '' }); viewProjects(); });
     document.getElementById('plTabs').addEventListener('click', e => {
       const b = e.target.closest('button[data-status]'); if (!b) return;
-      listFilter.status = b.dataset.status; drawTable();
+      listFilter.status = b.dataset.status; listFilter.sla = ''; drawTable();   // เลือกได้ทีละปุ่ม
     });
     document.getElementById('xlsxOut').addEventListener('click', () => exportExcel(filteredRows()));
     document.getElementById('xlsxIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importExcel(f); });
     drawTable();
   }
 
-  // ทุกตัวกรองยกเว้นสถานะ (ใช้นับตัวเลขบนแท็บสถานะ)
+  // ทุกตัวกรองยกเว้นปุ่มสถานะ/เกิน SLA (ใช้นับตัวเลขบนปุ่ม)
   function baseRows() {
     const st = store.settings, today = calc.todayISO();
     const q = listFilter.q.trim().toLowerCase();
@@ -587,7 +807,6 @@
         if (q && ![p.requestNo, p.boiNo, p.company, p.projectName].join(' ').toLowerCase().includes(q)) return false;
         if (isCentral() && listFilter.office && p.office !== listFilter.office) return false;
         if (listFilter.step === 'done' && !s.done) return false;
-        if (listFilter.sla === 'over' && !(s.running && s.running.slaStatus === 'over')) return false;
         if (listFilter.step && listFilter.step !== 'done' && !(s.running && String(s.running.seg.index) === listFilter.step)) return false;
         return true;
       });
@@ -602,7 +821,9 @@
       step: (a, b) => (b.s.li - a.s.li) || (waitDays(b) - waitDays(a)) || byReq(a, b),
       updated: (a, b) => String(b.p.updatedAt || '').localeCompare(String(a.p.updatedAt || '')) || byReq(a, b),
     }[listFilter.sort] || ((a, b) => 0);
-    return baseRows().filter(r => !listFilter.status || r.s.overall === listFilter.status).sort(cmp);
+    // ปุ่มสถานะกับปุ่ม "เกิน SLA" เป็นกลุ่มเดียวกัน เลือกได้ทีละปุ่ม
+    const isLate = r => !!(r.s.running && r.s.running.slaStatus === 'over');
+    return baseRows().filter(r => listFilter.sla === 'over' ? isLate(r) : (!listFilter.status || r.s.overall === listFilter.status)).sort(cmp);
   }
 
   // รางขั้นตอน 10 สถานี: ผ่านแล้ว = เส้นเข้ม, ช่วงที่กำลังรอ = สีผู้รับผิดชอบ (รอลูกค้าเป็นเส้นประ), ยังไม่ถึง = เทาอ่อน
@@ -619,11 +840,14 @@
   function drawTable() {
     const base = baseRows(), rows = filteredRows(), u = unit();
     const n = k => base.filter(r => r.s.overall === k).length;
-    const tab = (k, label, count) => `<button type="button" class="dq ${k} ${listFilter.status === k ? 'on' : ''}" data-status="${k}" aria-pressed="${listFilter.status === k}">${k ? '<i aria-hidden="true"></i>' : ''}${label}<b>${count}</b></button>`;
+    const tabOn = k => !listFilter.sla && listFilter.status === k;
+    const tab = (k, label, count) => `<button type="button" class="dq ${k} ${tabOn(k) ? 'on' : ''}" data-status="${k}" aria-pressed="${tabOn(k)}">${k ? '<i aria-hidden="true"></i>' : ''}${label}<b>${count}</b></button>`;
     document.getElementById('plTabs').innerHTML = tab('', 'ทั้งหมด', base.length) + tab('pea', 'รอ กฟส. ดำเนินการ', n('pea')) +
       tab('customer', 'รอลูกค้าชำระเงิน', n('customer')) + tab('done', 'จ่ายไฟแล้ว', n('done')) + (n('empty') ? tab('empty', 'ยังไม่ได้บันทึก', n('empty')) : '') +
       `<button type="button" class="dq late ${listFilter.sla === 'over' ? 'on' : ''}" id="slaTab" aria-pressed="${listFilter.sla === 'over'}"><i aria-hidden="true"></i>ขั้นปัจจุบันเกิน SLA<b>${base.filter(r => r.s.running && r.s.running.slaStatus === 'over').length}</b></button>`;
-    document.getElementById('slaTab').addEventListener('click', () => { listFilter.sla = listFilter.sla === 'over' ? '' : 'over'; drawTable(); });
+    document.getElementById('slaTab').addEventListener('click', () => {   // เลือกปุ่มนี้แล้วปุ่มสถานะอื่นหลุด กดซ้ำกลับไป "ทั้งหมด"
+      listFilter.sla = listFilter.sla === 'over' ? '' : 'over'; listFilter.status = ''; drawTable();
+    });
     const total = visibleProjects().length;
     document.getElementById('countPill').textContent = rows.length === total ? `${total} โครงการ` : `แสดง ${rows.length} จาก ${total} โครงการ`;
     const el = document.getElementById('listTable');
@@ -644,7 +868,7 @@
         <div class="pl-id">
           <b class="pl-co">${esc(p.company)}</b>
           <span class="pl-name">${esc(p.projectName)}</span>
-          <span class="pl-meta"><span>${esc(p.requestNo)}</span>${isCentral() ? `<span>${esc(p.office)}</span>` : ''}<span>${esc(p.voltage)} kV ${fmtN(p.loadKVA)} kVA</span></span>
+          <span class="pl-meta"><span>${p.requestNo ? esc(p.requestNo) : 'ยังไม่มีเลขที่คำร้อง'}</span>${isCentral() ? `<span>${esc(p.office)}</span>` : ''}<span>${esc(p.voltage)} kV ${fmtN(p.loadKVA)} kVA</span></span>
         </div>
         <div class="pl-prog">
           <div class="pl-step"><span class="pl-node ${owner}" aria-hidden="true">${s.done ? ICON.bolt(14) : s.li < 0 ? '–' : stepNo}</span>
@@ -695,24 +919,117 @@
   }
 
   // ---------- หน้า: รายละเอียดโครงการ ----------
+  // ---------- พิกัดโครงการ ----------
+  // รับ "ละติจูด, ลองจิจูด" แบบที่คัดลอกจาก Google Maps (คั่นด้วยจุลภาคหรือเว้นวรรค)
+  function parseLatLng(s) {
+    const m = String(s || '').trim().match(/^(-?\d{1,3}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  }
+  const hasLL = p => p.lat !== '' && p.lat !== null && p.lat !== undefined && p.lng !== '' && p.lng !== null && p.lng !== undefined && !isNaN(p.lat) && !isNaN(p.lng);
+  const llText = p => hasLL(p) ? `${p.lat}, ${p.lng}` : '';
+  const COORD_HINT = 'คัดลอกจาก Google Maps ได้: คลิกขวาที่ตำแหน่งโครงการ แล้วคลิกตัวเลขพิกัดบรรทัดแรก ใช้แสดงจุดบนแผนที่หน้าภาพรวม';
+
+  // ---------- หน่วยงานที่รับคำร้อง: เลือก กฟข. (12 เขต) แล้วเลือก กฟส./กฟจ. ในเขตนั้น หรือรับที่ กฟข. เอง ----------
+  const officeProvince = name => (store.settings.offices.find(o => o.name === name) || {}).province
+    || ((/^กฟจ\.(.+)$/.exec(name || '') || [])[1]) || '';
+  const officeOpts = (area, cur) => !area ? '<option value="">เลือก กฟข. ก่อน</option>'
+    : `<option value="">เลือก กฟส.</option><option value="${esc(area)}" ${cur === area ? 'selected' : ''}>รับที่ กฟข. ${esc(area)}</option>` +
+      FP.PEA_OFFICES[area].map(n => `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  function officePicker(prefix, cur, lock) {
+    const area = (FP.officeArea(cur) || {}).code || '';
+    const unknown = cur && !area ? `<option value="${esc(cur)}" selected>${esc(cur)} (ไม่อยู่ในรายชื่อ)</option>` : '';
+    return `<div class="field"><label for="${prefix}_area" class="req">กฟข.</label>
+        <select id="${prefix}_area" ${lock ? 'disabled' : ''}><option value="">เลือก กฟข.</option>${FP.AREAS.map(a => `<option ${a.code === area ? 'selected' : ''}>${esc(a.code)}</option>`).join('')}</select></div>
+      <div class="field"><label for="${prefix}_office" class="req">กฟส. ที่รับคำร้อง</label>
+        <select id="${prefix}_office" ${lock ? 'disabled' : ''}>${unknown}${officeOpts(area, cur)}</select></div>`;
+  }
+  // onChange(ชื่อหน่วยงาน) เรียกเมื่อเลือกหน่วยงาน (เปลี่ยน กฟข. แล้วต้องเลือก กฟส. ใหม่)
+  function wireOfficePicker(root, prefix, onChange) {
+    const a = root.querySelector('#' + prefix + '_area'), o = root.querySelector('#' + prefix + '_office');
+    a.addEventListener('change', () => { o.innerHTML = officeOpts(a.value, ''); onChange(''); o.focus(); });
+    o.addEventListener('change', () => onChange(o.value));
+  }
+
+  // ---------- ป็อปอัพ: เพิ่มโครงการใหม่ ----------
+  // กรอกข้อมูลโครงการ + วันที่ยื่นคำร้อง แล้วบันทึก จากนั้นเปิดหน้าโครงการเพื่อบันทึกขั้นตอนต่อ
+  function openNewProject() {
+    const central = isCentral(), today = calc.todayISO();
+    const office = central ? (listFilter.office || dashOffice || '') : me().role;
+    const provOf = officeProvince;
+    const inp = (f, label, opts = {}) => `<div class="field ${opts.wide ? 'np-wide' : ''}"><label for="np_${f}" class="${opts.req ? 'req' : ''}">${label}</label>` +
+      (opts.select ? `<select id="np_${f}" ${opts.lock ? 'disabled' : ''}>${opts.select.map(v => `<option value="${esc(v)}" ${String(opts.value) === String(v) ? 'selected' : ''}>${esc(opts.fmt ? opts.fmt(v) : v)}</option>`).join('')}</select>`
+        : `<input id="np_${f}" type="${opts.type || 'text'}" value="${esc(opts.value || '')}" ${opts.attrs || ''}>`) +
+      (opts.hint ? `<small class="np-hint">${opts.hint}</small>` : '') + '</div>';
+    const body = `<p class="np-lede">กรอกข้อมูลโครงการและวันที่ลูกค้ายื่นคำร้อง เมื่อเพิ่มแล้วระบบจะเปิดหน้าโครงการให้บันทึกขั้นตอนถัดไป</p>
+      <div class="np-err" id="npErr" role="alert"></div>
+      <div class="np-grid">
+        ${inp('company', 'ลูกค้า / บริษัท', { req: true })}
+        ${inp('m1', 'วันที่ลูกค้ายื่นคำร้อง', { req: true, type: 'date', value: today, attrs: `max="${today}"`, hint: 'ขั้นที่ 1 ของกระบวนงาน (เลขที่คำร้อง Y2 กรอกในขั้นที่ 2)' })}
+        ${inp('projectName', 'ชื่อโครงการ', { wide: true })}
+        ${inp('boiNo', 'เลขที่โครงการ FastPass / บัตรส่งเสริม BOI')}
+        ${inp('sector', 'อุตสาหกรรม', { select: FP.SECTORS, value: FP.SECTORS[0] })}
+        ${officePicker('np', office, !central)}
+        ${inp('province', 'จังหวัด', { value: provOf(office) })}
+        ${inp('voltage', 'ระดับแรงดัน', { select: FP.VOLTAGES, value: '22', fmt: v => v + ' kV' })}
+        ${inp('loadKVA', 'ขนาดโหลดที่ขอ (kVA)', { type: 'number', attrs: 'min="0"' })}
+        ${inp('contact', 'ผู้ประสานงานลูกค้า / โทร', { wide: true })}
+        ${inp('coord', 'พิกัดที่ตั้งโครงการ (ละติจูด, ลองจิจูด)', { wide: true, attrs: 'placeholder="เช่น 12.9852, 101.1847" inputmode="decimal"', hint: COORD_HINT })}
+      </div>`;
+    const m = modal('เพิ่มโครงการใหม่', body, [
+      { label: 'ยกเลิก' },
+      { label: `${ICON.plus(16)} เพิ่มโครงการ`, primary: true, onClick: root => {
+        const v = id => root.querySelector('#np_' + id).value.trim();
+        const p = { id: null, requestNo: '', boiNo: v('boiNo'), company: v('company'), projectName: v('projectName'),
+          sector: v('sector'), office: central ? v('office') : me().role, province: v('province'), voltage: v('voltage'),
+          loadKVA: v('loadKVA') === '' ? '' : Number(v('loadKVA')), contact: v('contact'),
+          dates: v('m1') ? { m1: v('m1') } : {}, notes: {}, except: {}, surveyFee: '', constructionFee: '' };
+        const ll = parseLatLng(v('coord'));
+        if (ll) { p.lat = ll[0]; p.lng = ll[1]; } else { p.lat = ''; p.lng = ''; }
+        if (!p.province && ll) { const [x, y] = FP.THMAP.project(ll[0], ll[1]); p.province = provinceAt(x, y) || ''; }   // จังหวัดจากพิกัด
+        const errs = calc.validate(p);
+        if (v('coord') && !ll) errs.push('อ่านพิกัดไม่ได้ ใส่เป็นตัวเลข 2 ค่าคั่นด้วยจุลภาค เช่น 12.9852, 101.1847');
+        if (errs.length) {
+          root.querySelector('#npErr').innerHTML = `<div class="form-error"><b>ยังเพิ่มโครงการไม่ได้</b><ul>${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
+          root.querySelector('.modal-body').scrollTop = 0;
+          return false;   // ไม่ปิดป็อปอัพ ให้แก้ข้อมูลต่อได้
+        }
+        const saved = store.upsertProject(p, me().name);
+        toast('เพิ่มโครงการแล้ว');
+        autoPush(() => FP.gsheet.upsert([saved]));
+        setTimeout(() => { location.hash = '#/project/' + saved.id; }, 0);
+      } },
+    ]);
+    const root = m.root;
+    root.querySelector('.modal').classList.add('modal-form');
+    // เลือก กฟข. → รายการ กฟส. ในเขตนั้น / เลือกหน่วยงานแล้วเติมจังหวัดให้ ถ้าจังหวัดยังว่างหรือเป็นจังหวัดของหน่วยงานเดิม
+    const provIn = root.querySelector('#np_province');
+    let lastOff = office;
+    wireOfficePicker(root, 'np', name => {
+      if (!provIn.value.trim() || provIn.value === provOf(lastOff)) provIn.value = provOf(name);
+      lastOff = name;
+    });
+    // ปิดป็อปอัพเมื่อเปลี่ยนหน้า (เช่น กดย้อนกลับ)
+    const bd = root.querySelector('.modal-backdrop');
+    const onNav = () => { window.removeEventListener('hashchange', onNav); if (bd.isConnected) m.close(); };
+    window.addEventListener('hashchange', onNav);
+    root.querySelector('#np_company').focus();
+  }
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-new-project]')) openNewProject();
+  });
+
   function viewProject(id) {
     const central = isCentral();
-    let draft, isNew = id === 'new';
-    if (isNew) {
-      const office = central ? (listFilter.office || dashOffice || offices()[0]) : me().role;
-      const o = store.settings.offices.find(x => x.name === office) || {};
-      draft = { id: null, requestNo: '', boiNo: '', company: '', projectName: '', sector: FP.SECTORS[0],
-        office, province: o.province || '', voltage: '22', loadKVA: '', contact: '', dates: {}, notes: {}, except: {},
-        surveyFee: '', constructionFee: '' };
-    } else {
-      const p = store.getProject(id);
-      if (!p || !canEdit(p)) {
-        main.innerHTML = '<div class="card empty">ไม่พบโครงการนี้ หรือไม่มีสิทธิ์เข้าถึง · <a href="#/projects">กลับไปรายการโครงการ</a></div>';
-        return;
-      }
-      draft = clone(p);
-      draft.notes = draft.notes || {}; draft.except = draft.except || {};
+    const p = store.getProject(id);
+    if (!p || !canEdit(p)) {
+      main.innerHTML = '<div class="card empty">ไม่พบโครงการนี้ หรือไม่มีสิทธิ์เข้าถึง · <a href="#/projects">กลับไปรายการโครงการ</a></div>';
+      return;
     }
+    let draft = clone(p);
+    draft.notes = draft.notes || {}; draft.except = draft.except || {};
+    // ข้อมูลที่บันทึกแล้วล็อกไว้: ขั้นที่มีวันที่ในข้อมูลที่บันทึก และข้อมูลโครงการ — กดปุ่ม "แก้ไข" ของแต่ละส่วนเพื่อปลดล็อกจนกว่าจะบันทึก
+    let savedP = p, stepsUnlocked = false;
+    const isLocked = key => !!(savedP.dates && savedP.dates[key]) && !stepsUnlocked;
     const field = (f, label, opts = {}) => `<div class="field"><label for="f_${f}" class="${opts.req ? 'req' : ''}">${label}</label>` +
       (opts.textarea ? `<textarea id="f_${f}" data-f="${f}" rows="3">${esc(draft[f])}</textarea>`
         : opts.select ? `<select id="f_${f}" data-f="${f}" ${opts.lock ? 'disabled' : ''}>${opts.select.map(v => `<option value="${esc(v)}" ${String(draft[f]) === String(v) ? 'selected' : ''}>${esc(opts.fmt ? opts.fmt(v) : v)}</option>`).join('')}</select>`
@@ -726,14 +1043,13 @@
         </a>
         <span class="db-sep" aria-hidden="true"></span>
         <div class="db-title">
-          <h1>${isNew ? 'เพิ่มโครงการใหม่' : esc(draft.company)}</h1>
-          <div class="sub">${isNew ? (central ? 'ส่วนกลางบันทึกแทน กฟส. ได้ เลือก กฟส. ในช่องข้อมูลโครงการ' : esc(draft.office))
-            : `<span>${esc(draft.requestNo)}</span><span>${esc(draft.office)}</span><span>${esc(draft.voltage)} kV</span>`}
-            ${!isNew && draft.updatedAt ? `<span class="meta-note">แก้ไขล่าสุด ${calc.thDate(draft.updatedAt.slice(0, 10))}${draft.updatedBy ? ' โดย ' + esc(draft.updatedBy) : ''}</span>` : ''}</div>
+          <h1>${esc(draft.company)}</h1>
+          <div class="sub"><span>${draft.requestNo ? esc(draft.requestNo) : 'ยังไม่มีเลขที่คำร้อง'}</span><span>${esc(draft.office)}</span><span>${esc(draft.voltage)} kV</span>
+            ${draft.updatedAt ? `<span class="meta-note">แก้ไขล่าสุด ${calc.thDate(draft.updatedAt.slice(0, 10))}${draft.updatedBy ? ' โดย ' + esc(draft.updatedBy) : ''}</span>` : ''}</div>
         </div>
         <div class="actions">
           <span class="dirty-note" id="dirtyNote" hidden>● ยังไม่บันทึก</span>
-          ${!isNew ? '<button class="btn danger" id="delBtn">ลบโครงการ</button>' : ''}
+          ${central ? '<button class="btn danger" id="delBtn">ลบโครงการ</button>' : ''}
           <button class="btn primary" id="saveBtn">${ICON.check(16)} บันทึก</button>
         </div>
       </div>
@@ -741,35 +1057,38 @@
       <section class="pd-hero" id="pdHero" aria-live="polite"></section>
       <div class="pd">
         <section class="pd-sec pd-steps" aria-labelledby="tlTitle">
-          <div class="pd-sec-head"><h2 id="tlTitle">บันทึกวันที่แต่ละขั้นตอน</h2>
-            <p>กรอกวันที่ตามลำดับจากบนลงล่าง (ห้ามย้อนหลังขั้นก่อนหน้า) ระบบนับวันและเทียบ SLA ให้เอง SLA รวมของ PEA ${FP.SLA_TOTAL} วันทำการ ถ้าล่าช้าเพราะเหตุภายนอก ใส่วันยกเว้นและปัญหา/อุปสรรคในแถวของขั้นนั้น</p></div>
+          <div class="pd-sec-head pd-info-head"><div><h2 id="tlTitle">บันทึกวันที่แต่ละขั้นตอน</h2>
+            <p>กรอกวันที่ตามลำดับจากบนลงล่าง (ห้ามย้อนหลังขั้นก่อนหน้า) ระบบนับวันและเทียบ SLA ให้เอง SLA รวมของ PEA ${FP.SLA_TOTAL} วันทำการ ถ้าล่าช้าเพราะเหตุภายนอก ใส่วันยกเว้นและปัญหา/อุปสรรคในแถวของขั้นนั้น</p>
+            <p class="steps-note" id="stepsNote"></p></div>
+            <button type="button" class="btn sm" id="stepsEdit">${ICON.edit(15)} แก้ไข</button></div>
           <ul class="stp-key" aria-label="ความหมายของแถบสี">
             <li class="k-done">เสร็จแล้ว ทัน SLA</li><li class="k-over">เกิน SLA</li><li class="k-pea">กำลังดำเนินการ (PEA)</li><li class="k-customer">รอผู้ขอใช้ไฟฟ้า</li><li class="k-wait">ยังไม่ถึงขั้นนี้</li>
           </ul>
           <div class="stp" id="timeline"></div>
         </section>
         <section class="pd-sec pd-info" aria-labelledby="infoTitle">
-          <div class="pd-sec-head"><h2 id="infoTitle">ข้อมูลโครงการ</h2><p>ช่องที่มี * ต้องกรอก</p></div>
+          <div class="pd-sec-head pd-info-head"><div><h2 id="infoTitle">ข้อมูลโครงการ</h2><p id="infoNote">ช่องที่มี * ต้องกรอก</p></div>
+            <button type="button" class="btn sm" id="infoEdit">${ICON.edit(15)} แก้ไขข้อมูลโครงการ</button></div>
           <div class="form-grid">
-            ${field('requestNo', 'เลขที่คำร้อง', { req: true })}
             ${field('boiNo', 'เลขที่โครงการ FastPass / บัตรส่งเสริม BOI')}
             ${field('company', 'ลูกค้า / บริษัท', { req: true })}
             ${field('projectName', 'ชื่อโครงการ')}
             ${field('sector', 'อุตสาหกรรม', { select: FP.SECTORS })}
-            <div class="field-row">
-              ${field('office', 'กฟส.', { req: true, select: offices(), lock: !central })}
-              ${field('province', 'จังหวัด')}
-            </div>
+            <div class="field-row">${officePicker('f', draft.office, !central)}</div>
+            ${field('province', 'จังหวัด')}
             <div class="field-row">
               ${field('voltage', 'ระดับแรงดัน', { select: FP.VOLTAGES, fmt: v => v + ' kV' })}
               ${field('loadKVA', 'ขนาดโหลดที่ขอ (kVA)', { type: 'number' })}
             </div>
             ${field('contact', 'ผู้ประสานงานลูกค้า / โทร')}
+            <div class="field pd-coord"><label for="f_coord">พิกัดที่ตั้งโครงการ (ละติจูด, ลองจิจูด)</label>
+              <input id="f_coord" type="text" inputmode="decimal" value="${esc(llText(draft))}" placeholder="เช่น 12.9852, 101.1847">
+              <small class="np-hint" id="coordHint">${COORD_HINT}</small></div>
           </div>
           <div class="pd-fees">
             <h3>ค่าใช้จ่ายที่แจ้งลูกค้า</h3>
             <dl>${FP.FEE_MILESTONES.map(m => `<div><dt>${esc(m.feeLabel)}</dt><dd data-feev="${m.feeField}">${fmtBaht(draft[m.feeField])}</dd></div>`).join('')}</dl>
-            <p>กรอกจำนวนเงินได้ในตารางขั้นตอนด้านบน (ขั้นที่ 2 และ 4)</p>
+            <p>ค่าสำรวจหรือค่าตรวจสอบแบบเป็นอัตราคงที่ ${fmtBaht(FP.FEE_MILESTONES[0].feeFixed)} ระบบใส่ให้เมื่อกรอกวันที่ขั้นที่ 2 ส่วนค่าใช้จ่ายงานขยายเขต (รวมภาษีมูลค่าเพิ่ม 7%) กรอกได้ในขั้นที่ 4</p>
           </div>
         </section>
       </div>`;
@@ -782,14 +1101,32 @@
     main.querySelectorAll('[data-f]').forEach(el => el.addEventListener('input', () => {
       markDirty(true);
       const f = el.dataset.f;
-      // เปลี่ยน กฟส. แล้วเติมจังหวัดให้ ถ้าจังหวัดยังว่างหรือเป็นจังหวัดของ กฟส. เดิม
-      if (f === 'office') {
-        const prov = n => (store.settings.offices.find(o => o.name === n) || {}).province || '';
-        const pf = document.getElementById('f_province');
-        if (!draft.province || draft.province === prov(draft.office)) { draft.province = prov(el.value); pf.value = draft.province; }
-      }
       draft[f] = el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
     }));
+
+    // หน่วยงานที่รับคำร้อง (กฟข. → กฟส.): เปลี่ยนแล้วเติมจังหวัดให้ ถ้าจังหวัดยังว่างหรือเป็นจังหวัดของหน่วยงานเดิม
+    if (central) wireOfficePicker(main, 'f', name => {
+      markDirty(true);
+      const pf = document.getElementById('f_province');
+      if (!draft.province || draft.province === officeProvince(draft.office)) { draft.province = officeProvince(name); pf.value = draft.province; }
+      draft.office = name;
+    });
+
+    // พิกัด: แยกเป็นละติจูด/ลองจิจูด และแสดงลิงก์เปิดตำแหน่งใน Google Maps เมื่ออ่านค่าได้
+    let coordBad = false;
+    const coordIn = document.getElementById('f_coord'), coordHint = document.getElementById('coordHint');
+    const showCoord = () => {
+      coordHint.innerHTML = coordBad ? '<span class="coord-bad">อ่านพิกัดไม่ได้ ใส่ตัวเลข 2 ค่าคั่นด้วยจุลภาค เช่น 12.9852, 101.1847</span>'
+        : hasLL(draft) ? `<a href="https://www.google.com/maps?q=${draft.lat},${draft.lng}" target="_blank" rel="noopener">เปิดตำแหน่งนี้ใน Google Maps</a>` : COORD_HINT;
+    };
+    coordIn.addEventListener('input', () => {
+      markDirty(true);
+      const raw = coordIn.value.trim(), ll = parseLatLng(raw);
+      coordBad = !!raw && !ll;
+      if (ll) { draft.lat = ll[0]; draft.lng = ll[1]; } else { draft.lat = ''; draft.lng = ''; }
+      showCoord();
+    });
+    showCoord();
 
     // สไตล์เส้นของแต่ละช่วง: ผ่านแล้ว/กำลังทำ = สีผู้รับผิดชอบ (ลูกค้าเป็นเส้นประ), ยังไม่ถึง = เทาอ่อน
     const lineCls = x => !x ? '' : x.phase === 'pending' ? 'l-todo' : `l-${x.seg.owner}${x.phase === 'running' ? ' l-run' : ''}`;
@@ -848,6 +1185,9 @@
 
     function drawProgress(focusKey, animate, refocus) {
       const st = store.settings, today = calc.todayISO();
+      // ค่าใช้จ่ายอัตราคงที่ตามวันที่ของขั้นนั้น แล้วอัปเดตสรุปค่าใช้จ่ายในส่วนข้อมูลโครงการ
+      FP.applyFixedFees(draft);
+      document.querySelectorAll('[data-feev]').forEach(el => { el.textContent = fmtBaht(draft[el.dataset.feev]); });
       const s = calc.state(draft, st, today);
       const u = unit();
       drawHero(s, animate);
@@ -867,6 +1207,7 @@
         else if (x && x.phase === 'running') st = x.slaStatus === 'over' ? 'over run' : 'run ' + x.seg.owner;
         else if (i === 0) st = 'run customer';
         else st = 'wait';
+        const locked = isLocked(m.key), on = enabled && !locked;
         const isNow = !val && enabled;
         const badge = val ? (st === 'over' ? i + 1 : (i === MS.length - 1 ? ICON.bolt(15) : ICON.check(15))) : i + 1;
         // คอลัมน์ใช้เวลา
@@ -875,25 +1216,29 @@
         else if (x.phase === 'done') used = `<span class="stp-days"><b>${fmtN(x.days)}</b> ${u}</span>${x.sla ? slaChip(x) : '<span class="stp-muted">เวลาของลูกค้า</span>'}`;
         else if (x.phase === 'running') used = `<span class="stp-days"><b>${fmtN(x.days)}</b> ${u}</span><span class="stp-muted">นับถึงวันนี้</span>${x.sla ? slaChip(x) : ''}`;
         else used = '<span class="stp-muted">–</span>';
-        html += `<div class="stp-row ${st} ${isNow ? 'now' : ''}" role="group" aria-label="ขั้นที่ ${i + 1} ${esc(m.label)}">
+        html += `<div class="stp-row ${st} ${isNow ? 'now' : ''} ${locked ? 'locked' : ''}" role="group" aria-label="ขั้นที่ ${i + 1} ${esc(m.label)}">
           <div class="stp-c stp-no"><span class="stp-badge">${badge}</span></div>
           <div class="stp-c stp-name">
             <b>${esc(m.label)}</b>${isNow ? '<span class="tl-next">กรอกขั้นนี้</span>' : ''}
             <span class="stp-unit">${esc(m.unit)}</span>
             ${m.note ? `<span class="stp-note">${esc(m.note)}</span>` : ''}
-            ${m.feeField ? `<label class="stp-fee"><span>${esc(m.feeLabel)}</span><span class="fee-in"><input type="number" id="fee_${m.feeField}" data-fee="${m.feeField}" min="0" step="0.01" inputmode="decimal"
-                value="${hasVal(draft[m.feeField]) ? draft[m.feeField] : ''}" placeholder="0.00" ${enabled ? '' : 'disabled'}><span>บาท</span></span></label>` : ''}
+            ${m.reqNoLabel && locked ? `<div class="stp-reqno"><span>${esc(m.reqNoLabel)}</span><b class="stp-val">${esc(draft.requestNo || '–')}</b></div>` : ''}${m.reqNoLabel && !locked ? `<label class="stp-reqno"><span class="req">${esc(m.reqNoLabel)}</span><input type="text" data-reqno value="${esc(draft.requestNo || '')}" inputmode="numeric" maxlength="14" ${enabled ? '' : 'disabled'} aria-label="${esc(m.reqNoLabel)} ตัวเลข 12 หลัก ขึ้นต้นด้วย 12"><small class="reqno-hint">เลข 12xxxxxxxxxx (12 หลัก)</small></label>` : ''}
+            ${m.feeFixed !== undefined ? `<div class="stp-fee fixed"><span>${esc(m.feeLabel)}</span><span class="fee-fixed" data-tip="อัตราคงที่ แก้ไขไม่ได้ ระบบใส่ให้เมื่อกรอกวันที่ขั้นนี้">${ICON.lock(14)}<b>${fmtBaht(m.feeFixed)}</b><small>อัตราคงที่</small></span></div>`
+              : m.feeField && locked ? `<div class="stp-fee"><span>${esc(m.feeLabel)}</span><b class="stp-val">${fmtBaht(draft[m.feeField])}</b></div>`
+              : m.feeField ? `<label class="stp-fee"><span>${esc(m.feeLabel)}</span><span class="fee-in"><input type="number" id="fee_${m.feeField}" data-fee="${m.feeField}" min="0" step="0.01" inputmode="decimal"
+                value="${hasVal(draft[m.feeField]) ? draft[m.feeField] : ''}" placeholder="0.00" ${on ? '' : 'disabled'}><span>บาท</span></span></label>` : ''}
           </div>
           <div class="stp-c stp-sla" data-th="SLA">${m.sla ? `<b>${m.sla}</b> วันทำการ` : '<span class="stp-muted">ไม่มี</span>'}</div>
-          <div class="stp-c stp-date" data-th="วันที่ดำเนินการ">
+          <div class="stp-c stp-date" data-th="วันที่ดำเนินการ">${locked ? `<b class="stp-val">${calc.thDate(val, true)}</b><small>${ICON.lock(12)} บันทึกแล้ว</small>` : `
             <input type="date" data-ms="${m.key}" value="${val}" ${minDate ? `min="${minDate}"` : ''} max="${today}" ${enabled ? '' : 'disabled'} aria-label="วันที่ ${esc(m.label)}">
-            <small>${val ? calc.thDate(val, true) : !enabled ? 'กรอกขั้นก่อนหน้าก่อน' : minDate ? `ตั้งแต่ ${calc.thDate(minDate)}` : ''}</small>
+            <small>${val ? calc.thDate(val, true) : !enabled ? 'กรอกขั้นก่อนหน้าก่อน' : minDate ? `ตั้งแต่ ${calc.thDate(minDate)}` : ''}</small>`}
           </div>
           <div class="stp-c stp-used" data-th="ใช้เวลา">${used}</div>
-          <div class="stp-c stp-exc" data-th="วันยกเว้น">${m.sla && enabled
+          <div class="stp-c stp-exc" data-th="วันยกเว้น">${m.sla && locked ? (hasVal(exc) && Number(exc) ? `<b class="stp-val">${fmtN(exc)}</b><small>วัน</small>` : '<span class="stp-muted">–</span>')
+            : m.sla && enabled
             ? `<input type="number" min="0" step="1" inputmode="numeric" data-exc="${m.key}" value="${hasVal(exc) ? exc : ''}" placeholder="0" ${enabled ? '' : 'disabled'} aria-label="วันยกเว้นขั้นที่ ${i + 1} (วันทำการ ไม่นับ SLA)"><small>วัน</small>`
             : '<span class="stp-muted">–</span>'}</div>
-          <div class="stp-c stp-issue" data-th="ปัญหา/อุปสรรค">${enabled
+          <div class="stp-c stp-issue" data-th="ปัญหา/อุปสรรค">${on
             ? `<textarea rows="1" data-note="${m.key}" placeholder="ถ้ามี" aria-label="ปัญหา/อุปสรรคขั้นที่ ${i + 1}">${esc(note)}</textarea>`
             : (note ? `<span>${esc(note)}</span>` : '<span class="stp-muted">–</span>')}</div>
         </div>`;
@@ -917,6 +1262,18 @@
         const idx = MS.findIndex(m => m.key === inp.dataset.ms);
         drawProgress(inp.value && idx < MS.length - 1 ? MS[idx + 1].key : inp.dataset.ms);
       }));
+      // เลขที่คำร้อง Y2: รับเฉพาะตัวเลข แสดงสถานะทันทีว่าครบ 12 หลักและขึ้นต้นด้วย 12 หรือยัง
+      tl.querySelectorAll('input[data-reqno]').forEach(inp => {
+        const hint = inp.parentNode.querySelector('.reqno-hint');
+        const check = () => {
+          const v = FP.normReqNo(inp.value), ok = FP.Y2_PATTERN.test(v);
+          inp.classList.toggle('bad', !!v && !ok); inp.classList.toggle('good', ok);
+          hint.textContent = !v ? 'เลข 12xxxxxxxxxx (12 หลัก)' : ok ? 'รูปแบบถูกต้อง' : !v.startsWith('12') ? 'ต้องขึ้นต้นด้วย 12' : `ใส่แล้ว ${v.length} หลัก (ต้องมี 12 หลัก)`;
+          hint.className = 'reqno-hint ' + (!v ? '' : ok ? 'ok' : 'err');
+        };
+        inp.addEventListener('input', () => { inp.value = inp.value.replace(/[^\d\s-]/g, ''); draft.requestNo = FP.normReqNo(inp.value); markDirty(true); check(); });
+        check();
+      });
       tl.querySelectorAll('input[data-fee]').forEach(inp => inp.addEventListener('input', () => {
         draft[inp.dataset.fee] = inp.value === '' ? '' : Number(inp.value);
         markDirty(true);
@@ -932,7 +1289,7 @@
         // คำนวณ SLA ใหม่หลังโฟกัสย้ายไปช่องถัดไปแล้ว แล้วคืนโฟกัสให้ช่องนั้น
         inp.addEventListener('change', () => setTimeout(() => {
           const el = document.activeElement, d = (el && el.dataset) || {};
-          const sel = d.exc ? `input[data-exc="${d.exc}"]` : d.note ? `textarea[data-note="${d.note}"]` : d.ms ? `input[data-ms="${d.ms}"]` : d.fee ? `input[data-fee="${d.fee}"]` : null;
+          const sel = d.exc ? `input[data-exc="${d.exc}"]` : d.note ? `textarea[data-note="${d.note}"]` : d.ms ? `input[data-ms="${d.ms}"]` : d.fee ? `input[data-fee="${d.fee}"]` : d.reqno !== undefined ? 'input[data-reqno]' : null;
           drawProgress(null, false, sel && tl.contains(el) ? sel : null);
         }, 0));
       });
@@ -941,14 +1298,46 @@
         fit();
         ta.addEventListener('input', () => { draft.notes[ta.dataset.note] = ta.value; markDirty(true); fit(); });
       });
+      // ปุ่ม "แก้ไข" ปุ่มเดียวของส่วนนี้: แสดงเมื่อมีขั้นที่บันทึกแล้วและยังล็อกอยู่
+      const hasSaved = MS.some(m => savedP.dates && savedP.dates[m.key]);
+      document.getElementById('stepsEdit').hidden = !hasSaved || stepsUnlocked;
+      document.getElementById('stepsNote').innerHTML = !hasSaved ? '' : stepsUnlocked
+        ? 'กำลังแก้ไขวันที่ที่บันทึกแล้ว · แก้เสร็จกด "บันทึก" ด้านบน'
+        : `${ICON.lock(13)} ขั้นที่บันทึกแล้วล็อกไว้ กด "แก้ไข" เพื่อเปลี่ยนข้อมูล`;
+      document.getElementById('stepsNote').classList.toggle('editing', stepsUnlocked);
       if (focusKey) { const f = tl.querySelector(`input[data-ms="${focusKey}"]`); if (f && !f.disabled) f.focus(); }
       if (refocus) { const f = tl.querySelector(refocus); if (f) f.focus(); }
     }
     drawProgress(null, true);
+    document.getElementById('stepsEdit').addEventListener('click', () => {
+      stepsUnlocked = true;
+      const first = MS.find(m => savedP.dates && savedP.dates[m.key]);
+      drawProgress(null, false, first ? `input[data-ms="${first.key}"]` : null);
+    });
+
+    // ข้อมูลโครงการ: ล็อกไว้จนกว่าจะกด "แก้ไขข้อมูลโครงการ" (กฟข./กฟส. ของผู้ใช้ กฟส. ล็อกเสมอ)
+    function setInfoLock(lock) {
+      const sec = main.querySelector('.pd-info');
+      sec.classList.toggle('locked', lock);
+      sec.querySelectorAll('[data-f], #f_coord, #f_area, #f_office').forEach(el => {
+        el.disabled = lock || (!central && (el.id === 'f_area' || el.id === 'f_office'));
+      });
+      document.getElementById('infoEdit').hidden = !lock;
+      document.getElementById('infoNote').innerHTML = lock ? `${ICON.lock(13)} บันทึกแล้ว กด "แก้ไขข้อมูลโครงการ" เพื่อเปลี่ยนข้อมูล` : 'กำลังแก้ไข · ช่องที่มี * ต้องกรอก แล้วกด "บันทึก" ด้านบน';
+    }
+    document.getElementById('infoEdit').addEventListener('click', () => {
+      setInfoLock(false);
+      const f = document.getElementById('f_company'); if (f) f.focus();
+    });
+    setInfoLock(true);
 
     document.getElementById('saveBtn').addEventListener('click', () => {
       Object.keys(draft.notes).forEach(k => { draft.notes[k] = String(draft.notes[k] || '').trim(); if (!draft.notes[k]) delete draft.notes[k]; });
       const errs = calc.validate(draft);
+      draft.requestNo = FP.normReqNo(draft.requestNo);
+      if (draft.requestNo && store.projects.some(x => x.id !== draft.id && String(x.requestNo || '').trim() === draft.requestNo))
+        errs.push(`เลขที่คำร้อง ${draft.requestNo} มีในระบบแล้ว`);
+      if (coordBad) errs.push('อ่านพิกัดไม่ได้ ใส่ตัวเลข 2 ค่าคั่นด้วยจุลภาค เช่น 12.9852, 101.1847');
       const box = document.getElementById('errors');
       if (errs.length) {
         box.innerHTML = `<div class="errors"><b>ยังบันทึกไม่ได้</b><ul>${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
@@ -959,14 +1348,15 @@
       box.innerHTML = '';
       const saved = store.upsertProject(clone(draft), me().name);
       markDirty(false);
-      toast(isNew ? 'เพิ่มโครงการแล้ว' : 'บันทึกแล้ว');
+      toast('บันทึกแล้ว');
       autoPush(() => FP.gsheet.upsert([saved]));
-      if (isNew) { location.hash = '#/project/' + saved.id; return; }
       draft = clone(saved);
+      savedP = saved; stepsUnlocked = false; setInfoLock(true);   // บันทึกแล้วล็อกทั้งหมดอีกครั้ง
+      drawProgress();
     });
     const delBtn = document.getElementById('delBtn');
-    if (delBtn) delBtn.addEventListener('click', () => {
-      if (!confirm(`ลบโครงการ "${draft.company}" (${draft.requestNo})? การลบย้อนกลับไม่ได้`)) return;
+    if (delBtn && isCentral()) delBtn.addEventListener('click', () => {   // ลบได้เฉพาะผู้ดูแลส่วนกลาง (admin)
+      if (!confirm(`ลบโครงการ "${draft.company}"${draft.requestNo ? ` (${draft.requestNo})` : ''}? การลบย้อนกลับไม่ได้`)) return;
       const delId = draft.id;
       store.deleteProject(delId);
       leaveGuard = null;
@@ -1035,9 +1425,10 @@
           <div class="field"><label for="holidays">วันหยุดราชการ/วันหยุดองค์กร (ใช้เมื่อนับวันทำการ) — บรรทัดละ 1 วัน รูปแบบ ปี ค.ศ.-เดือน-วัน เช่น 2026-12-07</label>
             <textarea id="holidays" rows="6" style="width:100%">${esc((st.holidays || []).join('\n'))}</textarea></div>
         </div>
-        <div class="card"><h2>รายชื่อ กฟส.</h2>
-          <div class="card-sub">บรรทัดละ 1 แห่ง รูปแบบ: ชื่อ กฟส. | จังหวัด</div>
-          <textarea id="offices" rows="9" style="width:100%">${esc(st.offices.map(o => o.name + ' | ' + o.province).join('\n'))}</textarea>
+        <div class="card"><h2>หน่วยงานของ กฟภ.</h2>
+          <div class="card-sub">ใช้ในช่อง กฟข. / กฟส. ที่รับคำร้อง และสิทธิ์ผู้ใช้ · ทั้งหมด ${fmtN(offices().length)} แห่ง (กฟจ. ${fmtN(offices().filter(n => n.startsWith('กฟจ.')).length)} · กฟส. ${fmtN(offices().filter(n => n.startsWith('กฟส.')).length)}) จากรายชื่อเดียวกับระบบ EV Low Priority</div>
+          <ul class="office-count">${FP.AREAS.map(a => `<li><b>${esc(a.code)}</b><span>${fmtN(FP.PEA_OFFICES[a.code].length)} แห่ง</span></li>`).join('')}</ul>
+          <p class="hint">เพิ่มหรือแก้ชื่อหน่วยงานได้ในไฟล์ js/pea-offices.js</p>
         </div>
       </div>
       <div class="card mt"><h2>ผู้ใช้งาน</h2>
@@ -1096,15 +1487,6 @@
       const badHol = hol.filter(h => !/^\d{4}-\d{2}-\d{2}$/.test(h));
       if (badHol.length) errs.push('รูปแบบวันหยุดไม่ถูกต้อง: ' + badHol.join(', '));
       s.holidays = hol.sort();
-      const offs = document.getElementById('offices').value.split('\n').map(l => l.trim()).filter(Boolean)
-        .map(l => { const [name, province] = l.split('|').map(x => (x || '').trim()); return { name, province: province || '' }; });
-      if (!offs.length) errs.push('ต้องมี กฟส. อย่างน้อย 1 แห่ง');
-      const gone = n => !offs.some(o => o.name === n);
-      const withProjects = st.offices.map(o => o.name).filter(n => gone(n) && store.projects.some(p => p.office === n));
-      if (withProjects.length) errs.push('ลบ กฟส. ที่ยังมีโครงการอยู่ไม่ได้: ' + withProjects.join(', '));
-      const withUsers = st.offices.map(o => o.name).filter(n => gone(n) && store.users.some(u => u.role === n));
-      if (withUsers.length) errs.push('ลบ กฟส. ที่ยังมีผู้ใช้งานอยู่ไม่ได้: ' + withUsers.join(', '));
-      s.offices = offs;
       const box = document.getElementById('errors');
       if (errs.length) { box.innerHTML = `<div class="errors"><b>ยังบันทึกไม่ได้</b><ul>${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`; toast('กรุณาตรวจสอบข้อมูล', 'err'); return; }
       store.saveSettings(s);
@@ -1132,7 +1514,6 @@
   function drawUsers(msg) {
     const box = document.getElementById('usersBox');
     const self = me().username;
-    const roleOpts = [FP.CENTRAL_ROLE].concat(offices());
     box.innerHTML = `
       <div class="table-wrap"><table class="t"><thead><tr><th>ชื่อผู้ใช้</th><th>ชื่อ</th><th>สิทธิ์</th><th></th></tr></thead><tbody>
         ${store.users.map(u => `<tr>
@@ -1147,7 +1528,7 @@
       <div class="user-add">
         <div class="field"><label for="nu_user">ชื่อผู้ใช้ใหม่</label><input type="text" id="nu_user" placeholder="เช่น office07" style="width:100%"></div>
         <div class="field"><label for="nu_name">ชื่อ</label><input type="text" id="nu_name" placeholder="ชื่อ-สกุล / ตำแหน่ง" style="width:100%"></div>
-        <div class="field"><label for="nu_role">สิทธิ์</label><select id="nu_role" style="width:100%">${roleOpts.map(r => `<option value="${esc(r)}">${esc(roleLabel(r))}</option>`).join('')}</select></div>
+        <div class="field"><label for="nu_role">สิทธิ์</label><select id="nu_role" style="width:100%"><option value="${esc(FP.CENTRAL_ROLE)}">${esc(roleLabel(FP.CENTRAL_ROLE))}</option>${officeGroups(offices(), '')}</select></div>
         <div class="field"><label for="nu_pw">รหัสผ่าน</label><input type="password" id="nu_pw" placeholder="อย่างน้อย 6 ตัวอักษร" style="width:100%"></div>
         <button class="btn primary" id="nu_add">${ICON.plus(16)} เพิ่มผู้ใช้</button>
       </div>
@@ -1191,6 +1572,9 @@
     document.body.classList.remove('logged-out');
     let { view, arg } = currentRoute();
     if (view === 'login') { view = 'dashboard'; history.replaceState(null, '', '#/dashboard'); lastHash = location.hash; }
+    // ลิงก์เดิม #/project/new → เปิดป็อปอัพเพิ่มโครงการบนหน้ารายการโครงการ
+    const openNew = view === 'project' && arg === 'new';
+    if (openNew) { view = 'projects'; history.replaceState(null, '', '#/projects'); lastHash = location.hash; setTimeout(openNewProject, 0); }
     const y = scrollY;
     renderChrome(view);
     main.className = 'main';
@@ -1207,7 +1591,16 @@
   // ความสูงแถบหัวสีม่วง = ถึงขอบล่างของหัวเรื่องหน้า + 56px (ให้แผ่นเนื้อหาแรกซ้อนทับขึ้นมา)
   function sizeBand() {
     const m = main.querySelector('.mast');
-    main.style.setProperty('--band', m ? Math.round(m.offsetTop + m.offsetHeight + 56) + 'px' : '0px');
+    let band = 0;
+    // หน้าโครงการ: แถบม่วงเฉพาะแถบชื่อโครงการ (ด้านล่างเป็นพื้นขาว) — แถบชื่อติดด้านบนเมื่อเลื่อน
+    // จึงคำนวณจากตำแหน่งปกติ (padding ของ main + margin) ไม่ใช้ offsetTop ซึ่งเปลี่ยนตามการเลื่อน
+    if (m && m.classList.contains('detail-bar')) {
+      const top = parseFloat(getComputedStyle(main).paddingTop) + parseFloat(getComputedStyle(m).marginTop);
+      band = Math.round(top + m.offsetHeight + 14);
+    } else if (m) band = Math.round(m.offsetTop + m.offsetHeight + 56);
+    main.style.setProperty('--band', band + 'px');
+    // ขอบล่างของแถบหัว (นับจากบนสุดของหน้า) ให้แถบเมนูซ้ายไล่สีจบที่ระดับเดียวกัน → รอยต่อสีต่อเนื่อง
+    document.documentElement.style.setProperty('--band-end', Math.round(main.offsetTop + band) + 'px');
   }
   window.addEventListener('resize', sizeBand);
   if (document.fonts) document.fonts.ready.then(sizeBand);

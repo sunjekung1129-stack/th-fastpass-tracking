@@ -7,7 +7,7 @@ FP.store = (function () {
   const KEY = FP.STORAGE_KEY;
   const SESSION_KEY = FP.STORAGE_KEY + '.session';
   let db = null;
-  const SCHEMA = 7;   // รุ่นโครงสร้างข้อมูล (7 = กระบวนงาน 10 ขั้น + SLA + วันยกเว้น + ปัญหา/อุปสรรครายขั้น)
+  const SCHEMA = 12;   // รุ่นโครงสร้างข้อมูล (7 = กระบวนงาน 10 ขั้น + SLA + วันยกเว้น + ปัญหา/อุปสรรครายขั้น, 8 = พิกัดโครงการ, 9 = พิกัดโครงการเดโมใน Google Sheet, 10 = ค่าสำรวจคงที่ 5,350 บาท, 11 = กฟข. ของโครงการ, 12 = เลขที่คำร้อง Y2 12 หลัก)
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
@@ -47,6 +47,13 @@ FP.store = (function () {
     db.settings = Object.assign(clone(FP.DEFAULT_SETTINGS), db.settings);
     migrate();
     return db;
+  }
+
+  // กฟข. ของโครงการ = เขตของหน่วยงานที่รับคำร้อง (คืน true ถ้าค่าเปลี่ยน)
+  function setArea(p) {
+    const a = FP.officeArea && FP.officeArea(p.office), v = a ? a.code : (p.area || '');
+    if (p.area === v) return false;
+    p.area = v; return true;
   }
 
   // ปรับข้อมูลรุ่นเก่าให้เข้ากับรุ่นปัจจุบัน
@@ -99,6 +106,54 @@ FP.store = (function () {
       db.settings.dayMode = 'working';                     // SLA เป็นวันทำการ
       db.schema = 7; changed = true;
     }
+    // v8: พิกัดโครงการ (ละติจูด/ลองจิจูด) สำหรับแผนที่หน้าภาพรวม — ข้อมูลตัวอย่างเติมพิกัดสมมติให้
+    if ((db.schema || 0) < 8) {
+      const fresh = FP.sampleProjects();
+      db.projects.forEach(p => {
+        const s = FP.isSampleId(p.id) && fresh.find(x => x.id === p.id);
+        if (s && !p.lat && !p.lng) { p.lat = s.lat; p.lng = s.lng; }
+      });
+      db.schema = 8; changed = true;
+    }
+    // v9: โครงการเดโมที่อยู่ใน Google Sheet (demo001…) ใส่พิกัดสมมติชุดเดียวกับข้อมูลตัวอย่าง
+    // และปรับเวลาแก้ไข เพื่อให้ซิงก์ส่งพิกัดขึ้น Sheet (เพิ่มคอลัมน์ละติจูด/ลองจิจูดให้เอง)
+    if ((db.schema || 0) < 9) {
+      const now = new Date().toISOString();
+      db.projects.forEach(p => {
+        const m = /^demo(\d+)$/.exec(String(p.id || '')), c = m && FP.SAMPLE_COORDS[Number(m[1]) - 1];
+        if (!c || (p.lat !== undefined && p.lat !== '' && p.lat !== null)) return;
+        p.lat = c[0]; p.lng = c[1];
+        p.updatedAt = now; p.updatedBy = 'ระบบ (เพิ่มพิกัดโครงการเดโม)';
+      });
+      db.schema = 9; changed = true;
+    }
+    // v10: ค่าสำรวจหรือค่าตรวจสอบแบบเป็นอัตราคงที่ 5,350.00 บาท — ปรับทุกโครงการ และให้ซิงก์ส่งค่าใหม่ขึ้น Sheet
+    if ((db.schema || 0) < 10) {
+      const now = new Date().toISOString();
+      db.projects.forEach(p => {
+        if (FP.applyFixedFees(p) && !FP.isSampleId(p.id)) { p.updatedAt = now; p.updatedBy = 'ระบบ (ค่าสำรวจคงที่ 5,350 บาท)'; }
+      });
+      db.schema = 10; changed = true;
+    }
+    // v11: เก็บ กฟข. ของโครงการ (จากหน่วยงานที่รับคำร้อง) ให้มีในคอลัมน์ Excel/Sheet
+    if ((db.schema || 0) < 11) {
+      const now = new Date().toISOString();
+      db.projects.forEach(p => {
+        if (setArea(p) && !FP.isSampleId(p.id)) { p.updatedAt = now; p.updatedBy = 'ระบบ (เพิ่ม กฟข.)'; }
+      });
+      db.schema = 11; changed = true;
+    }
+    // v12: เลขที่คำร้องตัวอย่าง/เดโม REQ-69-001 → รูปแบบ Y2 126900000001 (12 หลัก ขึ้นต้นด้วย 12)
+    if ((db.schema || 0) < 12) {
+      const now = new Date().toISOString();
+      db.projects.forEach(p => {
+        const m = /^REQ-69-(\d{3})$/.exec(String(p.requestNo || ''));
+        if (!m || !/^(sample|demo)\d+$/.test(String(p.id || ''))) return;
+        p.requestNo = '126900000' + m[1];
+        if (!FP.isSampleId(p.id)) { p.updatedAt = now; p.updatedBy = 'ระบบ (เลขที่คำร้อง Y2)'; }
+      });
+      db.schema = 12; changed = true;
+    }
     db.projects.forEach(p => { if (!p.notes) { p.notes = {}; changed = true; } if (!p.except) { p.except = {}; changed = true; } });
     // v5: ยกเลิกขั้นตอน "กฟส. เริ่มสำรวจออกแบบประมาณการ" (m4) และ m7, m9 (v7)
     db.projects.forEach(p => FP.REMOVED_MILESTONES.forEach(k => { if (p.dates && k in p.dates) { delete p.dates[k]; changed = true; } }));
@@ -144,6 +199,7 @@ FP.store = (function () {
     // ---------- โครงการ ----------
     getProject(id) { return db.projects.find(p => p.id === id) || null; },
     upsertProject(p, byUser) {
+      FP.applyFixedFees(p); setArea(p);
       p.updatedAt = new Date().toISOString();
       p.updatedBy = byUser || '';
       if (!p.id) { p.id = newId(); p.createdAt = p.updatedAt; db.projects.push(p); }
@@ -161,6 +217,7 @@ FP.store = (function () {
     },
     // ใส่โครงการตามที่ได้รับมา (จาก Google Sheets) โดยไม่เปลี่ยนเวลาแก้ไข
     putRaw(p) {
+      FP.applyFixedFees(p); setArea(p);
       const i = db.projects.findIndex(x => x.id === p.id);
       if (i >= 0) db.projects[i] = p; else db.projects.push(p);
       save();

@@ -11,11 +11,12 @@ FP.MILESTONES = [
   { key: 'm1',  actor: 'customer', label: 'ยื่นขอใช้ไฟฟ้าพร้อมจัดส่งเอกสาร',                     short: 'ยื่นคำร้อง',
     unit: 'ผู้ขอใช้ไฟฟ้า' },
   { key: 'm2',  actor: 'pea',      label: 'รับคำร้องและแจ้งค่าสำรวจหรือค่าตรวจสอบแบบ',            short: 'แจ้งค่าสำรวจ',      sla: 1,
-    unit: 'กฟข./กฟส.', feeField: 'surveyFee', feeLabel: 'ค่าสำรวจหรือค่าตรวจสอบแบบที่แจ้ง' },
+    unit: 'กฟข./กฟส.', feeField: 'surveyFee', feeLabel: 'ค่าสำรวจหรือค่าตรวจสอบแบบที่แจ้ง', feeFixed: 5350,
+    reqNoLabel: 'เลขที่คำร้อง (คำร้อง Y2)' },   // ขั้นนี้ต้องกรอกเลขที่คำร้อง   // อัตราคงที่ 5,350.00 บาท (แก้ไม่ได้)
   { key: 'm3',  actor: 'customer', label: 'ชำระเงินค่าสำรวจหรือค่าตรวจสอบแบบ',                   short: 'ชำระค่าสำรวจ',
     unit: 'ผู้ขอใช้ไฟฟ้า' },
   { key: 'm5',  actor: 'pea',      label: 'สำรวจ ประมาณการค่าใช้จ่าย และแจ้งค่าใช้จ่ายงานขยายเขต', short: 'แจ้งค่าขยายเขต',    sla: 5,
-    unit: 'กฟข./กฟส.', feeField: 'constructionFee', feeLabel: 'ค่าใช้จ่ายงานขยายเขตที่แจ้ง',
+    unit: 'กฟข./กฟส.', feeField: 'constructionFee', feeLabel: 'ค่าใช้จ่ายงานขยายเขตที่แจ้ง (รวมภาษีมูลค่าเพิ่ม 7%)',
     note: 'หน่วยงานภายนอก (อปท.) พิจารณาอนุญาตใช้พื้นที่/เขตทาง (ถ้ามี)' },
   { key: 'm6',  actor: 'customer', label: 'ชำระค่าใช้จ่ายพร้อมวางหลักประกัน',                    short: 'ชำระค่าขยายเขต',
     unit: 'ผู้ขอใช้ไฟฟ้า' },
@@ -56,6 +57,15 @@ FP.SEGMENTS = [
 
 // milestone ที่มีช่องค่าใช้จ่ายที่แจ้งลูกค้า (บาท)
 FP.FEE_MILESTONES = FP.MILESTONES.filter(m => m.feeField);
+// เลขที่คำร้อง Y2: ตัวเลข 12 หลัก ขึ้นต้นด้วย 12 (เว้นวรรค/ขีดที่พิมพ์มาจะถูกตัดออก)
+FP.Y2_PATTERN = /^12\d{10}$/;
+FP.normReqNo = v => String(v || '').replace(/[\s-]/g, '');
+// ค่าใช้จ่ายอัตราคงที่ (feeFixed): ใส่ให้อัตโนมัติเมื่อขั้นนั้นมีวันที่ และล้างออกเมื่อยังไม่มีวันที่ — คืน true ถ้าค่าเปลี่ยน
+FP.applyFixedFees = p => FP.FEE_MILESTONES.filter(m => m.feeFixed !== undefined).reduce((changed, m) => {
+  const v = p.dates && p.dates[m.key] ? m.feeFixed : '';
+  if (p[m.feeField] === v) return changed;
+  p[m.feeField] = v; return true;
+}, false);
 
 FP.OWNER_LABEL = { pea: 'กฟส.', customer: 'ลูกค้า' };
 
@@ -84,6 +94,27 @@ FP.DEFAULT_SETTINGS = {
   ],
 };
 
+// เขตของ กฟภ. 12 เขต (4 ภาค ภาคละ 3 เขต) และจังหวัดที่รับผิดชอบ ใช้จัดกลุ่มบนแผนที่หน้าภาพรวม
+// ที่มา: วิกิพีเดียภาษาไทย "การไฟฟ้าส่วนภูมิภาค" หัวข้อการแบ่งเขตรับผิดชอบ (รวม 74 จังหวัด) ตรงกับเอกสาร สบน. ปี 2564
+// หมายเหตุ: ชลบุรียกเว้นอำเภอสัตหีบ, กรุงเทพฯ นนทบุรี สมุทรปราการ เป็นพื้นที่ของการไฟฟ้านครหลวง (MEA)
+FP.AREAS = [
+  { code: 'กฟน.1', hq: 'เชียงใหม่', region: 'north', provinces: ['เชียงใหม่', 'แม่ฮ่องสอน', 'เชียงราย', 'พะเยา', 'ลำปาง', 'ลำพูน'] },
+  { code: 'กฟน.2', hq: 'พิษณุโลก', region: 'north', provinces: ['พิษณุโลก', 'พิจิตร', 'กำแพงเพชร', 'ตาก', 'สุโขทัย', 'แพร่', 'น่าน', 'อุตรดิตถ์'] },
+  { code: 'กฟน.3', hq: 'ลพบุรี', region: 'north', provinces: ['ลพบุรี', 'สิงห์บุรี', 'ชัยนาท', 'อุทัยธานี', 'นครสวรรค์', 'เพชรบูรณ์'] },
+  { code: 'กฟฉ.1', hq: 'อุดรธานี', region: 'northeast', provinces: ['อุดรธานี', 'ขอนแก่น', 'หนองบัวลำภู', 'เลย', 'หนองคาย', 'บึงกาฬ', 'นครพนม', 'สกลนคร'] },
+  { code: 'กฟฉ.2', hq: 'อุบลราชธานี', region: 'northeast', provinces: ['อุบลราชธานี', 'อำนาจเจริญ', 'มุกดาหาร', 'กาฬสินธุ์', 'มหาสารคาม', 'ร้อยเอ็ด', 'ยโสธร', 'ศรีสะเกษ'] },
+  { code: 'กฟฉ.3', hq: 'นครราชสีมา', region: 'northeast', provinces: ['นครราชสีมา', 'ชัยภูมิ', 'บุรีรัมย์', 'สุรินทร์'] },
+  { code: 'กฟก.1', hq: 'พระนครศรีอยุธยา', region: 'central', provinces: ['พระนครศรีอยุธยา', 'อ่างทอง', 'สระบุรี', 'ปทุมธานี', 'นครนายก', 'ปราจีนบุรี', 'สระแก้ว'] },
+  { code: 'กฟก.2', hq: 'ชลบุรี', region: 'central', provinces: ['ชลบุรี', 'ฉะเชิงเทรา', 'ระยอง', 'จันทบุรี', 'ตราด'] },
+  { code: 'กฟก.3', hq: 'นครปฐม', region: 'central', provinces: ['นครปฐม', 'สมุทรสาคร', 'สุพรรณบุรี', 'กาญจนบุรี'] },
+  { code: 'กฟต.1', hq: 'เพชรบุรี', region: 'south', provinces: ['เพชรบุรี', 'ประจวบคีรีขันธ์', 'ชุมพร', 'ระนอง', 'สมุทรสงคราม', 'ราชบุรี'] },
+  { code: 'กฟต.2', hq: 'นครศรีธรรมราช', region: 'south', provinces: ['นครศรีธรรมราช', 'ตรัง', 'กระบี่', 'ภูเก็ต', 'พังงา', 'สุราษฎร์ธานี'] },
+  { code: 'กฟต.3', hq: 'ยะลา', region: 'south', provinces: ['ยะลา', 'นราธิวาส', 'ปัตตานี', 'สงขลา', 'สตูล', 'พัทลุง'] },
+];
+FP.MEA_PROVINCES = ['กรุงเทพมหานคร', 'นนทบุรี', 'สมุทรปราการ'];
+FP.REGION_LABEL = { north: 'ภาคเหนือ', northeast: 'ภาคตะวันออกเฉียงเหนือ', central: 'ภาคกลาง', south: 'ภาคใต้' };
+FP.areaOfProvince = th => FP.AREAS.find(a => a.provinces.includes(String(th || '').replace(/^จ(ังหวัด|\.)\s*/, '').trim())) || null;
+
 FP.CENTRAL_ROLE = '__central';
 FP.DEMO_PASSWORD = 'fastpass';   // รหัสผ่านของบัญชีทดลองที่สร้างอัตโนมัติ (ต้นแบบเท่านั้น)
 
@@ -104,8 +135,11 @@ FP.PROJECT_COLUMNS = [
   { key: 'company', header: 'ลูกค้า/บริษัท', type: 'text', width: 34 },
   { key: 'projectName', header: 'ชื่อโครงการ', type: 'text', width: 30 },
   { key: 'sector', header: 'อุตสาหกรรม', type: 'text', width: 26 },
+  { key: 'area', header: 'กฟข.', type: 'text', width: 9 },
   { key: 'office', header: 'กฟส.', type: 'text', width: 16 },
   { key: 'province', header: 'จังหวัด', type: 'text', width: 14 },
+  { key: 'lat', header: 'ละติจูด', type: 'number', width: 12 },
+  { key: 'lng', header: 'ลองจิจูด', type: 'number', width: 12 },
   { key: 'voltage', header: 'แรงดัน (kV)', type: 'text', width: 10 },
   { key: 'loadKVA', header: 'โหลด (kVA)', type: 'number', width: 11 },
   { key: 'surveyFee', header: 'ค่าสำรวจออกแบบที่แจ้ง (บาท)', type: 'number', width: 16 },
