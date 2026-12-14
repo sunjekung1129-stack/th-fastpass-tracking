@@ -412,16 +412,21 @@
   function mapSection(rows) {
     const M = FP.THMAP;
     if (!M) return '';
-    // ผู้ใช้ กฟส. เห็นแผนที่เฉพาะเขตของตัวเอง ส่วนกลาง (admin) เห็นทั้งประเทศ
-    const myArea = isCentral() ? null : officeArea(me().role);
-    const u = unit();
-    const placed = rows.filter(r => hasLL(r.p)).map(r => {
+    // ทุกคนเห็นแผนที่ทั้งประเทศ: ส่วนกลางเห็นทุกโครงการตามตัวกรอง กฟส. ของหน้าภาพรวม
+    // ผู้ใช้ กฟส. เห็นจุดของทุกโครงการ แต่โครงการของหน่วยงานอื่นเป็นจุดสีเทา ดูได้เฉพาะตำแหน่ง (คลิกเปิดไม่ได้ ไม่แสดงชื่อ)
+    const central = isCentral();
+    const myArea = central ? null : officeArea(me().role);
+    const u = unit(), stt = store.settings, today = calc.todayISO();
+    const mapRows = central ? rows.map(r => Object.assign({ mine: true }, r))
+      : store.projects.map(p => ({ p, s: calc.state(p, stt, today), mine: canEdit(p) }));
+    const placed = mapRows.filter(r => hasLL(r.p)).map(r => {
       const [x, y] = M.project(Number(r.p.lat), Number(r.p.lng));
       return Object.assign({ x, y }, r);
     });
     placed.forEach(r => { r.area = areaOfRow(r); });
-    const missing = rows.filter(r => !hasLL(r.p));
-    const count = k => placed.filter(r => r.s.overall === k).length;
+    const missing = mapRows.filter(r => r.mine && !hasLL(r.p));
+    const minePlaced = placed.filter(r => r.mine), others = placed.filter(r => !r.mine);
+    const count = k => minePlaced.filter(r => r.s.overall === k).length;
     const isOver = r => !!(r.s.running && r.s.running.slaStatus === 'over');
     const tipOf = r => `${r.p.company}\n${r.p.projectName ? r.p.projectName + '\n' : ''}${r.p.office}${r.p.province ? ' จ.' + r.p.province : ''}${r.area ? ' (' + r.area.code + ')' : ''}\n` +
       (r.s.done ? 'จ่ายไฟแล้ว' : r.s.running ? `ขั้นที่ ${r.s.li + 2} ${r.s.running.seg.doing}\nอยู่ในขั้นนี้มาแล้ว ${fmtN(r.s.running.days)} ${u}${isOver(r) ? `\nเกิน SLA ${fmtN(r.s.running.over)} วัน` : ''}` : 'ยังไม่บันทึกวันที่');
@@ -442,37 +447,42 @@
       const cx = cs.reduce((s, c) => s + c[0], 0) / cs.length, cy = cs.reduce((s, c) => s + c[1], 0) / cs.length;
       return `<text class="mp-alb" data-x="${cx.toFixed(1)}" data-y="${cy.toFixed(1)}" x="${cx.toFixed(1)}" y="${cy.toFixed(1)}">${esc(a.code)}</text>`;
     }).join('');
-    const hasProv = new Set(placed.map(r => r.p.province));
+    const hasProv = new Set(minePlaced.map(r => r.p.province));
     const provLbls = M.provinces.filter(pv => hasProv.has(pv.th)).map(pv =>
       `<text class="mp-lbl" data-x="${pv.c[0]}" data-y="${pv.c[1]}" x="${pv.c[0]}" y="${pv.c[1]}">${esc(pv.th)}</text>`).join('');
     // วาดโครงการที่จ่ายไฟแล้วก่อน ให้งานที่ยังค้างอยู่ด้านบน
     const rank = { done: 0, empty: 1, customer: 2, pea: 3 };
-    const pins = placed.slice().sort((a, b) => rank[a.s.overall] - rank[b.s.overall] || a.y - b.y).map(r =>
+    const otherTip = r => `โครงการของ ${FP.officeLabel(r.p.office)}${r.area ? ' (' + r.area.code + ')' : ''}\nดูได้เฉพาะตำแหน่ง`;
+    const pins = others.map(r =>
+      `<g class="mp-pin other" data-tip="${esc(otherTip(r))}"><g data-x="${r.x.toFixed(1)}" data-y="${r.y.toFixed(1)}" transform="translate(${r.x.toFixed(1)} ${r.y.toFixed(1)})"><circle class="mp-dot" r="5.5"/></g></g>`).join('') +
+      minePlaced.slice().sort((a, b) => rank[a.s.overall] - rank[b.s.overall] || a.y - b.y).map(r =>
       `<a class="mp-pin ${r.s.overall} ${isOver(r) ? 'over' : ''}" href="#/project/${esc(r.p.id)}" data-id="${esc(r.p.id)}" data-tip="${esc(tipOf(r))}" aria-label="${esc(r.p.company)}">
         <g data-x="${r.x.toFixed(1)}" data-y="${r.y.toFixed(1)}" transform="translate(${r.x.toFixed(1)} ${r.y.toFixed(1)})"><circle class="mp-halo" r="13"/><circle class="mp-dot" r="7"/></g></a>`).join('');
     const legend = ['pea', 'customer', 'done'].map(k => `<li><i class="d-${k}"></i>${MAP_STATUS[k]}<b>${count(k)}</b></li>`).join('') +
-      (placed.some(isOver) ? `<li><i class="d-over"></i>ขั้นปัจจุบันเกิน SLA<b>${placed.filter(isOver).length}</b></li>` : '');
+      (minePlaced.some(isOver) ? `<li><i class="d-over"></i>ขั้นปัจจุบันเกิน SLA<b>${minePlaced.filter(isOver).length}</b></li>` : '') +
+      (others.length ? `<li><i class="d-other"></i>โครงการของหน่วยงานอื่น<b>${others.length}</b></li>` : '');
     // รายชื่อแยกตามเขต: ครบทั้ง 12 เขต เรียงตามภาค
     const areaCard = (a, list) => `<li class="${list.length ? '' : 'none'}" style="--af:${a ? areaTint(a) : '#ecebef'}">
         <button type="button" class="mp-pv" ${a ? `data-zoomarea="${esc(a.code)}"` : 'disabled'} ${a ? `aria-label="ขยายแผนที่ไปที่ ${esc(a.code)}"` : ''}>
           <i class="mp-sw" aria-hidden="true"></i><b>${a ? esc(a.code) : 'ไม่ทราบเขต'}</b><span>${list.length ? list.length + ' โครงการ' : 'ไม่มีโครงการ'}</span></button>
-        ${list.length ? `<ul>${list.map(r => `<li><a href="#/project/${esc(r.p.id)}" data-pin="${esc(r.p.id)}"><i class="d-${r.s.overall} ${isOver(r) ? 'over' : ''}"></i><span>${esc(r.p.company)}</span></a></li>`).join('')}</ul>` : ''}
+        ${list.length ? `<ul>${list.filter(r => r.mine).map(r => `<li><a href="#/project/${esc(r.p.id)}" data-pin="${esc(r.p.id)}"><i class="d-${r.s.overall} ${isOver(r) ? 'over' : ''}"></i><span>${esc(r.p.company)}</span></a></li>`).join('')}${list.some(r => !r.mine) ? `<li class="mp-others"><i class="d-other"></i><span>${list.filter(r => r.mine).length ? 'และอีก ' : ''}${list.filter(r => !r.mine).length} โครงการของหน่วยงานอื่น</span></li>` : ''}</ul>` : ''}
       </li>`;
     let list = '';
-    if (myArea) list += `<li class="mp-region"><h4>${FP.REGION_LABEL[myArea.region]}</h4><ol>${areaCard(myArea, placed.filter(r => r.area === myArea))}</ol></li>`;
-    else Object.keys(FP.REGION_LABEL).forEach(rg => {
+    Object.keys(FP.REGION_LABEL).forEach(rg => {
       list += `<li class="mp-region"><h4>${FP.REGION_LABEL[rg]}</h4><ol>${FP.AREAS.filter(a => a.region === rg).map(a => areaCard(a, placed.filter(r => r.area === a))).join('')}</ol></li>`;
     });
     const noArea = placed.filter(r => !r.area);
     if (noArea.length) list += `<li class="mp-region"><h4>นอกพื้นที่ 12 เขต</h4><ol>${areaCard(null, noArea)}</ol></li>`;
     const miss = missing.length ? `<p class="mp-missing">ยังไม่ระบุพิกัด ${missing.length} โครงการ: ${missing.slice(0, 5).map(r => `<a href="#/project/${esc(r.p.id)}">${esc(r.p.company)}</a>`).join(', ')}${missing.length > 5 ? ` และอีก ${missing.length - 5} โครงการ` : ''} เปิดโครงการแล้วใส่พิกัดในส่วนข้อมูลโครงการ</p>` : '';
     return `<section class="sheet dash-map" aria-labelledby="mapTitle">
-      <div class="sec-head"><h2 id="mapTitle">${myArea ? `ที่ตั้งโครงการในเขต ${esc(myArea.code)}` : 'ที่ตั้งโครงการ แยกตามเขตของ กฟภ.'}</h2><p>หนึ่งจุดคือหนึ่งโครงการ สีจุดบอกสถานะ ชี้ที่จุดเพื่อดูรายละเอียด คลิกจุดเพื่อเปิดโครงการ${myArea ? '' : ' สีพื้นบอกเขต คลิกพื้นที่หรือชื่อเขตเพื่อขยาย'}</p></div>
+      <div class="sec-head"><h2 id="mapTitle">ที่ตั้งโครงการทั้งประเทศ แยกตามเขตของ กฟภ.</h2><p>${central ? 'หนึ่งจุดคือหนึ่งโครงการ สีจุดบอกสถานะ ชี้ที่จุดเพื่อดูรายละเอียด คลิกจุดเพื่อเปิดโครงการ'
+        : `จุดสีคือโครงการของ ${esc(me().role)} คลิกเปิดได้ · จุดสีเทาคือโครงการของหน่วยงานอื่น ดูได้เฉพาะตำแหน่ง`} สีพื้นบอกเขต คลิกพื้นที่หรือชื่อเขตเพื่อขยาย</p></div>
       <ul class="mp-key" aria-label="คำอธิบายสีของจุด">${legend}</ul>
       <div class="mp">
         <div class="mp-map">
           <div class="mp-zoom" role="group" aria-label="มุมมองแผนที่">
-            ${myArea ? `<button type="button" data-zoom="mine" aria-pressed="true">เขต ${esc(myArea.code)}</button>` : '<button type="button" data-zoom="all" aria-pressed="true">ทั้งประเทศ</button>'}
+            <button type="button" data-zoom="all" aria-pressed="true">ทั้งประเทศ</button>
+            ${myArea ? `<button type="button" data-zoom="mine" aria-pressed="false">เขตของฉัน (${esc(myArea.code)})</button>` : ''}
             <button type="button" data-zoom="fit" aria-pressed="false" ${placed.length ? '' : 'disabled'}>ขยายพื้นที่ที่มีโครงการ</button>
           </div>
           <svg class="mp-svg" ${myArea ? `data-myarea="${esc(myArea.code)}"` : ''} viewBox="0 0 ${M.w} ${M.h}" role="img" aria-label="แผนที่ประเทศไทยแบ่งตามเขตของ กฟภ. แสดงที่ตั้ง ${placed.length} โครงการ">
@@ -481,7 +491,7 @@
           <p class="mp-credit">พื้นสีเทา: กรุงเทพฯ นนทบุรี สมุทรปราการ เป็นพื้นที่ของการไฟฟ้านครหลวง · ขอบเขตจังหวัด © OpenStreetMap contributors (ODbL) ผ่าน geoBoundaries</p>
         </div>
         <div class="mp-side">
-          <h3>${myArea ? 'โครงการในเขตของคุณ' : 'แยกตามเขต <small>คลิกชื่อเขตเพื่อขยายแผนที่</small>'}</h3>
+          <h3>แยกตามเขต <small>คลิกชื่อเขตเพื่อขยายแผนที่</small></h3>
           <ol class="mp-list">${list}</ol>
           ${miss}
         </div>
@@ -546,12 +556,11 @@
     const allBtn = root.querySelector('[data-zoom="all"]'), mineBtn = root.querySelector('[data-zoom="mine"]');
     if (allBtn) allBtn.addEventListener('click', () => { press('all'); selArea(null); go(full); });
     if (mineBtn) mineBtn.addEventListener('click', () => { zoomArea(mine); press('mine'); });
-    root.querySelector('[data-zoom="fit"]').addEventListener('click', () => { const b = bboxOf(pins); if (!b) return; press('fit'); selArea(mine); go(fitTo(b, 28, 70)); });
+    root.querySelector('[data-zoom="fit"]').addEventListener('click', () => { const b = bboxOf(pins); if (!b) return; press('fit'); selArea(null); go(fitTo(b, 28, 70)); });
     root.querySelectorAll('[data-zoomarea]').forEach(btn => btn.addEventListener('click', () => zoomArea(btn.dataset.zoomarea)));
     svg.querySelectorAll('.mp-area .mp-prov').forEach(p => p.addEventListener('click', () => {
       const code = p.closest('.mp-area').dataset.area;
-      if (mine && code !== mine) return;          // กฟส. ขยายได้เฉพาะเขตของตัวเอง
-      zoomArea(code); if (mine) press('mine');
+      zoomArea(code); if (code === mine) press('mine');
     }));
     // ชี้ชื่อในรายการ ↔ จุดบนแผนที่ สว่างพร้อมกัน
     const hl = (id, on, raise) => {
@@ -562,14 +571,9 @@
       a.addEventListener('mouseenter', () => hl(a.dataset.pin, true, true)); a.addEventListener('mouseleave', () => hl(a.dataset.pin, false));
       a.addEventListener('focus', () => hl(a.dataset.pin, true, true)); a.addEventListener('blur', () => hl(a.dataset.pin, false));
     });
-    svg.querySelectorAll('.mp-pin').forEach(a => {
+    svg.querySelectorAll('.mp-pin[data-id]').forEach(a => {
       a.addEventListener('mouseenter', () => hl(a.dataset.id, true)); a.addEventListener('mouseleave', () => hl(a.dataset.id, false));
     });
-    if (mine) {                                    // กฟส.: เปิดมาที่เขตของตัวเองทันที (ไม่ต้องเลื่อนจากทั้งประเทศ)
-      const g = [...svg.querySelectorAll('.mp-area')].find(x => x.dataset.area === mine);
-      if (g) { const bb = g.querySelector('.mp-fill').getBBox(); cur = fitTo([bb.x, bb.y, bb.x + bb.width, bb.y + bb.height], 14, 60); }
-      selArea(mine); svg.classList.add('zoomed'); press('mine');
-    }
     apply(cur);
   }
 

@@ -1280,3 +1280,9 @@ body:not(.logged-out) { padding-left: var(--side); }
 .steps-note svg { vertical-align: -2px; margin-right: 3px; }
 .steps-note.editing { display: inline-block; padding: 3px 10px; border-radius: 999px; background: var(--gold-soft); color: #7a5a12; font-weight: 600; }
 .pd-info-head .btn { flex-shrink: 0; }
+
+/* แผนที่: โครงการของหน่วยงานอื่น (ผู้ใช้ กฟส.) — จุดสีเทา ดูตำแหน่งได้อย่างเดียว */
+.mp-pin.other { cursor: default; }
+.mp-pin.other .mp-dot { fill: #a69cb4; stroke: #fff; stroke-width: 1.8; }
+.dash-map i.d-other { background: #a69cb4; }
+.mp-list .mp-others { display: flex; align-items: center; gap: 9px; padding: 4px 6px; font-size: 13px; color: var(--text-3); }
